@@ -2,34 +2,34 @@
 // It owns process lifecycle, terminal protocol filtering, and summary updates
 // for command-driven agents such as Claude Code, Codex, Gemini, and shell sessions.
 import type {
-	RuntimeTaskHookActivity,
-	RuntimeTaskImage,
-	RuntimeTaskSessionReviewReason,
-	RuntimeTaskSessionState,
-	RuntimeTaskSessionSummary,
-	RuntimeTaskTurnCheckpoint,
+    RuntimeTaskHookActivity,
+    RuntimeTaskImage,
+    RuntimeTaskSessionReviewReason,
+    RuntimeTaskSessionState,
+    RuntimeTaskSessionSummary,
+    RuntimeTaskTurnCheckpoint,
 } from "../core/api-contract";
 import {
-	type AgentAdapterLaunchInput,
-	type AgentOutputTransitionDetector,
-	type AgentOutputTransitionInspectionPredicate,
-	prepareAgentLaunch,
+    type AgentAdapterLaunchInput,
+    type AgentOutputTransitionDetector,
+    type AgentOutputTransitionInspectionPredicate,
+    prepareAgentLaunch,
 } from "./agent-session-adapters";
 import {
-	hasClaudeWorkspaceTrustPrompt,
-	shouldAutoConfirmClaudeWorkspaceTrust,
-	stopWorkspaceTrustTimers,
-	WORKSPACE_TRUST_CONFIRM_DELAY_MS,
+    hasClaudeWorkspaceTrustPrompt,
+    shouldAutoConfirmClaudeWorkspaceTrust,
+    stopWorkspaceTrustTimers,
+    WORKSPACE_TRUST_CONFIRM_DELAY_MS,
 } from "./claude-workspace-trust";
 import { hasCodexWorkspaceTrustPrompt, shouldAutoConfirmCodexWorkspaceTrust } from "./codex-workspace-trust";
 import { stripAnsi } from "./output-utils";
 import { PtySession } from "./pty-session";
 import { reduceSessionTransition, type SessionTransitionEvent } from "./session-state-machine";
 import {
-	createTerminalProtocolFilterState,
-	disableOscColorQueryIntercept,
-	filterTerminalProtocolOutput,
-	type TerminalProtocolFilterState,
+    createTerminalProtocolFilterState,
+    disableOscColorQueryIntercept,
+    filterTerminalProtocolOutput,
+    type TerminalProtocolFilterState,
 } from "./terminal-protocol-filter";
 import type { TerminalSessionListener, TerminalSessionService } from "./terminal-session-service";
 import { TerminalStateMirror } from "./terminal-state-mirror";
@@ -187,6 +187,10 @@ function buildTerminalEnvironment(
 	return {
 		...process.env,
 		...Object.assign({}, ...sources),
+		// Advertise a light-on-dark terminal. On Windows the inbox ConPTY drops OSC 11 replies, so
+		// TUIs that probe the background (e.g. kiro-cli) time out and fall back to a light theme,
+		// rendering their input box as white-on-white. Every Kanban terminal theme is dark-backed.
+		COLORFGBG: "15;0",
 		COLORTERM: "truecolor",
 		TERM: "xterm-256color",
 		TERM_PROGRAM: "kanban",
