@@ -21,6 +21,7 @@ function createRuntimeConfigResponse(selectedAgentId: RuntimeConfigResponse["sel
 		agentAutonomousModeEnabled: true,
 		effectiveCommand: selectedAgentId,
 		globalConfigPath: "/tmp/global-config.json",
+		agentConfigPath: "/tmp/agents.json",
 		projectConfigPath: "/tmp/project/.kanban/config.json",
 		readyForReviewNotificationsEnabled: true,
 		detectedCommands: [selectedAgentId],
@@ -33,6 +34,7 @@ function createRuntimeConfigResponse(selectedAgentId: RuntimeConfigResponse["sel
 				defaultArgs: [],
 				installed: selectedAgentId === "claude",
 				configured: selectedAgentId === "claude",
+				enabled: true,
 			},
 			{
 				id: "codex",
@@ -42,6 +44,7 @@ function createRuntimeConfigResponse(selectedAgentId: RuntimeConfigResponse["sel
 				defaultArgs: [],
 				installed: selectedAgentId === "codex",
 				configured: selectedAgentId === "codex",
+				enabled: true,
 			},
 		],
 		shortcuts: [],

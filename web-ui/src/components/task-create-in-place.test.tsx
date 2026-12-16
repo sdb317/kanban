@@ -96,6 +96,8 @@ describe("task create/edit In-Place Mode", () => {
 				<TaskCreateDialog
 					open={true}
 					onOpenChange={() => {}}
+					title=""
+					onTitleChange={() => {}}
 					prompt="Do the thing"
 					onPromptChange={() => {}}
 					images={[]}

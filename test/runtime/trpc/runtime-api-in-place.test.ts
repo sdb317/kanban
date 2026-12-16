@@ -60,6 +60,7 @@ vi.mock("../../../src/workspace/turn-checkpoints.js", () => ({
 }));
 
 vi.mock("../../../src/config/runtime-config.js", () => ({
+	refreshRuntimeConfigAgentPreferences: async <T>(config: T): Promise<T> => config,
 	updateRuntimeConfig: runtimeConfigMocks.updateRuntimeConfig,
 	updateGlobalRuntimeConfig: runtimeConfigMocks.updateGlobalRuntimeConfig,
 }));
@@ -156,6 +157,12 @@ function createRuntimeConfigState(overrides: Partial<RuntimeConfigState> = {}): 
 		openPrPromptTemplateDefault: "pr",
 		globalConfigPath: "/tmp/global-config.json",
 		projectConfigPath: "/tmp/project-config.json",
+		agentConfigPath: "/tmp/agents.json",
+		agentPreferences: [
+			{ id: "claude", enabled: true },
+			{ id: "kiro", enabled: true },
+			{ id: "cline", enabled: true },
+		],
 		globalWorktreesEnabled: null,
 		projectWorktreesEnabled: null,
 		worktreesEnabled: false,

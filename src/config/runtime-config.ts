@@ -5,10 +5,19 @@ import { readFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { getRuntimeAgentCatalogEntry, isRuntimeAgentLaunchSupported } from "../core/agent-catalog";
-import type { RuntimeAgentId, RuntimeProjectShortcut } from "../core/api-contract";
+import type { RuntimeAgentId, RuntimeAgentPreference, RuntimeProjectShortcut } from "../core/api-contract";
 import { type LockRequest, lockedFileSystem } from "../fs/locked-file-system";
 import { detectGitRoot } from "../state/workspace-state";
 import { detectInstalledCommands } from "../terminal/agent-registry";
+import {
+	AGENT_PREFERENCES_FILENAME,
+	areAgentPreferencesEqual,
+	normalizeAgentPreferences,
+	promoteAgentToDefault,
+	readAgentPreferencesFile,
+	resolveDefaultAgentIdFromPreferences,
+	writeAgentPreferencesFile,
+} from "./agent-preferences";
 import { areRuntimeProjectShortcutsEqual } from "./shortcut-utils";
 import {
 	parseWorktreeSettingValue,
@@ -36,6 +45,11 @@ interface RuntimeProjectConfigFileShape {
 export interface RuntimeConfigState {
 	globalConfigPath: string;
 	projectConfigPath: string | null;
+	/** Standalone agents file (`~/.kanban/agents.json`). */
+	agentConfigPath: string;
+	/** Ordered agent list; the first enabled entry is `selectedAgentId`. */
+	agentPreferences: RuntimeAgentPreference[];
+	/** Default agent, derived from `agentPreferences`. */
 	selectedAgentId: RuntimeAgentId;
 	selectedShortcutLabel: string | null;
 	agentAutonomousModeEnabled: boolean;
@@ -51,7 +65,9 @@ export interface RuntimeConfigState {
 }
 
 export interface RuntimeConfigUpdateInput {
+	/** Promotes this agent to the top of the agent list (ignored when `agentPreferences` is set). */
 	selectedAgentId?: RuntimeAgentId;
+	agentPreferences?: RuntimeAgentPreference[];
 	selectedShortcutLabel?: string | null;
 	agentAutonomousModeEnabled?: boolean;
 	readyForReviewNotificationsEnabled?: boolean;
@@ -223,9 +239,65 @@ export function getRuntimeProjectConfigPath(cwd: string): string {
 	return join(resolve(cwd), PROJECT_CONFIG_DIR, PROJECT_CONFIG_FILENAME);
 }
 
+export function getRuntimeAgentConfigPath(): string {
+	return join(getRuntimeHomePath(), AGENT_PREFERENCES_FILENAME);
+}
+
 interface RuntimeConfigPaths {
 	globalConfigPath: string;
 	projectConfigPath: string | null;
+	agentConfigPath: string;
+}
+
+/**
+ * The agents file is authoritative once it exists. Before that, the legacy
+ * `selectedAgentId` from the global config is promoted to the top so existing
+ * setups keep their default agent.
+ */
+function resolveAgentPreferences(
+	agentPreferencesRaw: unknown | null,
+	legacySelectedAgentId: RuntimeAgentId | string | null | undefined,
+): RuntimeAgentPreference[] {
+	if (agentPreferencesRaw !== null) {
+		return normalizeAgentPreferences(agentPreferencesRaw);
+	}
+	return promoteAgentToDefault(normalizeAgentPreferences(null), normalizeAgentId(legacySelectedAgentId));
+}
+
+function resolveNextAgentPreferences(
+	current: RuntimeConfigState,
+	updates: RuntimeConfigUpdateInput,
+): RuntimeAgentPreference[] {
+	if (updates.agentPreferences !== undefined) {
+		return normalizeAgentPreferences(updates.agentPreferences);
+	}
+	if (updates.selectedAgentId !== undefined) {
+		const requestedAgentId = normalizeAgentId(updates.selectedAgentId);
+		if (requestedAgentId !== current.selectedAgentId) {
+			return promoteAgentToDefault(current.agentPreferences, requestedAgentId);
+		}
+	}
+	return current.agentPreferences;
+}
+
+/**
+ * Re-reads the agents file so edits made outside Kanban (for example a file
+ * copied from another machine) apply without restarting the runtime.
+ */
+export async function refreshRuntimeConfigAgentPreferences(current: RuntimeConfigState): Promise<RuntimeConfigState> {
+	const raw = await readAgentPreferencesFile(current.agentConfigPath);
+	if (raw === null) {
+		return current;
+	}
+	const agentPreferences = normalizeAgentPreferences(raw);
+	if (areAgentPreferencesEqual(agentPreferences, current.agentPreferences)) {
+		return current;
+	}
+	return {
+		...current,
+		agentPreferences,
+		selectedAgentId: resolveDefaultAgentIdFromPreferences(agentPreferences, DEFAULT_AGENT_ID),
+	};
 }
 
 function normalizePathForComparison(path: string): string {
@@ -235,10 +307,12 @@ function normalizePathForComparison(path: string): string {
 
 function resolveRuntimeConfigPaths(cwd: string | null): RuntimeConfigPaths {
 	const globalConfigPath = getRuntimeGlobalConfigPath();
+	const agentConfigPath = getRuntimeAgentConfigPath();
 	if (cwd === null) {
 		return {
 			globalConfigPath,
 			projectConfigPath: null,
+			agentConfigPath,
 		};
 	}
 
@@ -248,12 +322,14 @@ function resolveRuntimeConfigPaths(cwd: string | null): RuntimeConfigPaths {
 		return {
 			globalConfigPath,
 			projectConfigPath: null,
+			agentConfigPath,
 		};
 	}
 
 	return {
 		globalConfigPath,
 		projectConfigPath: getRuntimeProjectConfigPath(cwd),
+		agentConfigPath,
 	};
 }
 
@@ -262,6 +338,10 @@ function getRuntimeConfigLockRequests(cwd: string | null): LockRequest[] {
 	const requests: LockRequest[] = [
 		{
 			path: paths.globalConfigPath,
+			type: "file",
+		},
+		{
+			path: paths.agentConfigPath,
 			type: "file",
 		},
 	];
@@ -277,20 +357,20 @@ function getRuntimeConfigLockRequests(cwd: string | null): LockRequest[] {
 function toRuntimeConfigState({
 	globalConfigPath,
 	projectConfigPath,
+	agentConfigPath,
 	globalConfig,
 	projectConfig,
-}: {
-	globalConfigPath: string;
-	projectConfigPath: string | null;
-	globalConfig: RuntimeGlobalConfigFileShape | null;
-	projectConfig: RuntimeProjectConfigFileShape | null;
-}): RuntimeConfigState {
+	agentPreferencesRaw,
+}: RuntimeConfigFiles): RuntimeConfigState {
 	const globalWorktreesEnabled = parseWorktreeSettingValue(globalConfig?.worktreesEnabled);
 	const projectWorktreesEnabled = parseWorktreeSettingValue(projectConfig?.worktreesEnabled);
+	const agentPreferences = resolveAgentPreferences(agentPreferencesRaw, globalConfig?.selectedAgentId);
 	return {
 		globalConfigPath,
 		projectConfigPath,
-		selectedAgentId: normalizeAgentId(globalConfig?.selectedAgentId),
+		agentConfigPath,
+		agentPreferences,
+		selectedAgentId: resolveDefaultAgentIdFromPreferences(agentPreferences, DEFAULT_AGENT_ID),
 		selectedShortcutLabel: normalizeShortcutLabel(globalConfig?.selectedShortcutLabel),
 		agentAutonomousModeEnabled: normalizeBoolean(
 			globalConfig?.agentAutonomousModeEnabled,
@@ -482,25 +562,30 @@ async function writeRuntimeProjectConfigFile(
 interface RuntimeConfigFiles {
 	globalConfigPath: string;
 	projectConfigPath: string | null;
+	agentConfigPath: string;
 	globalConfig: RuntimeGlobalConfigFileShape | null;
 	projectConfig: RuntimeProjectConfigFileShape | null;
+	agentPreferencesRaw: unknown | null;
 }
 
 async function readRuntimeConfigFiles(cwd: string | null): Promise<RuntimeConfigFiles> {
-	const { globalConfigPath, projectConfigPath } = resolveRuntimeConfigPaths(cwd);
+	const { globalConfigPath, projectConfigPath, agentConfigPath } = resolveRuntimeConfigPaths(cwd);
 	return {
 		globalConfigPath,
 		projectConfigPath,
+		agentConfigPath,
 		globalConfig: await readRuntimeConfigFile<RuntimeGlobalConfigFileShape>(globalConfigPath),
 		projectConfig: projectConfigPath
 			? await readRuntimeConfigFile<RuntimeProjectConfigFileShape>(projectConfigPath)
 			: null,
+		agentPreferencesRaw: await readAgentPreferencesFile(agentConfigPath),
 	};
 }
 
 async function loadRuntimeConfigLocked(cwd: string | null): Promise<RuntimeConfigState> {
 	const configFiles = await readRuntimeConfigFiles(cwd);
-	if (configFiles.globalConfig === null) {
+	// First-run auto-selection only applies when no agent list has been configured yet.
+	if (configFiles.globalConfig === null && configFiles.agentPreferencesRaw === null) {
 		const autoSelectedAgentId = pickBestInstalledAgentId();
 		if (autoSelectedAgentId) {
 			await writeRuntimeGlobalConfigFile(configFiles.globalConfigPath, {
@@ -517,7 +602,8 @@ async function loadRuntimeConfigLocked(cwd: string | null): Promise<RuntimeConfi
 function createRuntimeConfigStateFromValues(input: {
 	globalConfigPath: string;
 	projectConfigPath: string | null;
-	selectedAgentId: RuntimeAgentId;
+	agentConfigPath: string;
+	agentPreferences: RuntimeAgentPreference[];
 	selectedShortcutLabel: string | null;
 	agentAutonomousModeEnabled: boolean;
 	readyForReviewNotificationsEnabled: boolean;
@@ -527,10 +613,13 @@ function createRuntimeConfigStateFromValues(input: {
 	globalWorktreesEnabled: boolean | null;
 	projectWorktreesEnabled: boolean | null;
 }): RuntimeConfigState {
+	const agentPreferences = normalizeAgentPreferences(input.agentPreferences);
 	return {
 		globalConfigPath: input.globalConfigPath,
 		projectConfigPath: input.projectConfigPath,
-		selectedAgentId: normalizeAgentId(input.selectedAgentId),
+		agentConfigPath: input.agentConfigPath,
+		agentPreferences,
+		selectedAgentId: resolveDefaultAgentIdFromPreferences(agentPreferences, DEFAULT_AGENT_ID),
 		selectedShortcutLabel: normalizeShortcutLabel(input.selectedShortcutLabel),
 		agentAutonomousModeEnabled: normalizeBoolean(
 			input.agentAutonomousModeEnabled,
@@ -560,7 +649,8 @@ export function toGlobalRuntimeConfigState(current: RuntimeConfigState): Runtime
 	return createRuntimeConfigStateFromValues({
 		globalConfigPath: current.globalConfigPath,
 		projectConfigPath: null,
-		selectedAgentId: current.selectedAgentId,
+		agentConfigPath: current.agentConfigPath,
+		agentPreferences: current.agentPreferences,
 		selectedShortcutLabel: current.selectedShortcutLabel,
 		agentAutonomousModeEnabled: current.agentAutonomousModeEnabled,
 		readyForReviewNotificationsEnabled: current.readyForReviewNotificationsEnabled,
@@ -606,15 +696,22 @@ export async function saveRuntimeConfig(
 		openPrPromptTemplate: string;
 	},
 ): Promise<RuntimeConfigState> {
-	const { globalConfigPath, projectConfigPath } = resolveRuntimeConfigPaths(cwd);
+	const { globalConfigPath, projectConfigPath, agentConfigPath } = resolveRuntimeConfigPaths(cwd);
 	return await lockedFileSystem.withLocks(getRuntimeConfigLockRequests(cwd), async () => {
 		// This full-save path does not change worktree settings: read the stored
 		// values so they are preserved on write and reflected in the result.
 		const existingFiles = await readRuntimeConfigFiles(cwd);
 		const globalWorktreesEnabled = parseWorktreeSettingValue(existingFiles.globalConfig?.worktreesEnabled);
 		const projectWorktreesEnabled = parseWorktreeSettingValue(existingFiles.projectConfig?.worktreesEnabled);
+		const existingState = toRuntimeConfigState(existingFiles);
+		const agentPreferences =
+			existingState.selectedAgentId === normalizeAgentId(config.selectedAgentId)
+				? existingState.agentPreferences
+				: promoteAgentToDefault(existingState.agentPreferences, normalizeAgentId(config.selectedAgentId));
+		if (!areAgentPreferencesEqual(agentPreferences, existingState.agentPreferences)) {
+			await writeAgentPreferencesFile(agentConfigPath, agentPreferences);
+		}
 		await writeRuntimeGlobalConfigFile(globalConfigPath, {
-			selectedAgentId: config.selectedAgentId,
 			selectedShortcutLabel: config.selectedShortcutLabel,
 			agentAutonomousModeEnabled: config.agentAutonomousModeEnabled,
 			readyForReviewNotificationsEnabled: config.readyForReviewNotificationsEnabled,
@@ -628,7 +725,8 @@ export async function saveRuntimeConfig(
 		return createRuntimeConfigStateFromValues({
 			globalConfigPath,
 			projectConfigPath,
-			selectedAgentId: config.selectedAgentId,
+			agentConfigPath,
+			agentPreferences,
 			selectedShortcutLabel: config.selectedShortcutLabel,
 			agentAutonomousModeEnabled: config.agentAutonomousModeEnabled,
 			readyForReviewNotificationsEnabled: config.readyForReviewNotificationsEnabled,
@@ -642,7 +740,7 @@ export async function saveRuntimeConfig(
 }
 
 export async function updateRuntimeConfig(cwd: string, updates: RuntimeConfigUpdateInput): Promise<RuntimeConfigState> {
-	const { globalConfigPath, projectConfigPath } = resolveRuntimeConfigPaths(cwd);
+	const { globalConfigPath, projectConfigPath, agentConfigPath } = resolveRuntimeConfigPaths(cwd);
 	// Reject a project override update when there is no project config path
 	// (e.g. project path == home dir). Done before acquiring locks / writing.
 	if (projectConfigPath === null && updates.projectWorktreesEnabled !== undefined) {
@@ -678,7 +776,7 @@ export async function updateRuntimeConfig(cwd: string, updates: RuntimeConfigUpd
 		}
 
 		const nextConfig = {
-			selectedAgentId: updates.selectedAgentId ?? current.selectedAgentId,
+			agentPreferences: resolveNextAgentPreferences(current, updates),
 			selectedShortcutLabel:
 				updates.selectedShortcutLabel === undefined ? current.selectedShortcutLabel : updates.selectedShortcutLabel,
 			agentAutonomousModeEnabled: updates.agentAutonomousModeEnabled ?? current.agentAutonomousModeEnabled,
@@ -688,9 +786,10 @@ export async function updateRuntimeConfig(cwd: string, updates: RuntimeConfigUpd
 			commitPromptTemplate: updates.commitPromptTemplate ?? current.commitPromptTemplate,
 			openPrPromptTemplate: updates.openPrPromptTemplate ?? current.openPrPromptTemplate,
 		};
+		const agentPreferencesChanged = !areAgentPreferencesEqual(nextConfig.agentPreferences, current.agentPreferences);
 
 		const hasChanges =
-			nextConfig.selectedAgentId !== current.selectedAgentId ||
+			agentPreferencesChanged ||
 			nextConfig.selectedShortcutLabel !== current.selectedShortcutLabel ||
 			nextConfig.agentAutonomousModeEnabled !== current.agentAutonomousModeEnabled ||
 			nextConfig.readyForReviewNotificationsEnabled !== current.readyForReviewNotificationsEnabled ||
@@ -704,8 +803,10 @@ export async function updateRuntimeConfig(cwd: string, updates: RuntimeConfigUpd
 			return current;
 		}
 
+		if (agentPreferencesChanged) {
+			await writeAgentPreferencesFile(agentConfigPath, nextConfig.agentPreferences);
+		}
 		await writeRuntimeGlobalConfigFile(globalConfigPath, {
-			selectedAgentId: nextConfig.selectedAgentId,
 			selectedShortcutLabel: nextConfig.selectedShortcutLabel,
 			agentAutonomousModeEnabled: nextConfig.agentAutonomousModeEnabled,
 			readyForReviewNotificationsEnabled: nextConfig.readyForReviewNotificationsEnabled,
@@ -721,7 +822,8 @@ export async function updateRuntimeConfig(cwd: string, updates: RuntimeConfigUpd
 		return createRuntimeConfigStateFromValues({
 			globalConfigPath,
 			projectConfigPath,
-			selectedAgentId: nextConfig.selectedAgentId,
+			agentConfigPath,
+			agentPreferences: nextConfig.agentPreferences,
 			selectedShortcutLabel: nextConfig.selectedShortcutLabel,
 			agentAutonomousModeEnabled: nextConfig.agentAutonomousModeEnabled,
 			readyForReviewNotificationsEnabled: nextConfig.readyForReviewNotificationsEnabled,
@@ -739,10 +841,15 @@ export async function updateGlobalRuntimeConfig(
 	updates: RuntimeConfigUpdateInput,
 ): Promise<RuntimeConfigState> {
 	const globalConfigPath = getRuntimeGlobalConfigPath();
+	const agentConfigPath = getRuntimeAgentConfigPath();
 	return await lockedFileSystem.withLocks(
 		[
 			{
 				path: globalConfigPath,
+				type: "file",
+			},
+			{
+				path: agentConfigPath,
 				type: "file",
 			},
 		],
@@ -752,7 +859,7 @@ export async function updateGlobalRuntimeConfig(
 			const nextGlobalWorktreesEnabled =
 				updates.worktreesEnabled === undefined ? current.globalWorktreesEnabled : updates.worktreesEnabled;
 			const nextConfig = {
-				selectedAgentId: updates.selectedAgentId ?? current.selectedAgentId,
+				agentPreferences: resolveNextAgentPreferences(current, updates),
 				selectedShortcutLabel:
 					updates.selectedShortcutLabel === undefined
 						? current.selectedShortcutLabel
@@ -765,8 +872,12 @@ export async function updateGlobalRuntimeConfig(
 				openPrPromptTemplate: updates.openPrPromptTemplate ?? current.openPrPromptTemplate,
 			};
 
+			const agentPreferencesChanged = !areAgentPreferencesEqual(
+				nextConfig.agentPreferences,
+				current.agentPreferences,
+			);
 			const hasChanges =
-				nextConfig.selectedAgentId !== current.selectedAgentId ||
+				agentPreferencesChanged ||
 				nextConfig.selectedShortcutLabel !== current.selectedShortcutLabel ||
 				nextConfig.agentAutonomousModeEnabled !== current.agentAutonomousModeEnabled ||
 				nextConfig.readyForReviewNotificationsEnabled !== current.readyForReviewNotificationsEnabled ||
@@ -778,8 +889,10 @@ export async function updateGlobalRuntimeConfig(
 				return current;
 			}
 
+			if (agentPreferencesChanged) {
+				await writeAgentPreferencesFile(agentConfigPath, nextConfig.agentPreferences);
+			}
 			await writeRuntimeGlobalConfigFile(globalConfigPath, {
-				selectedAgentId: nextConfig.selectedAgentId,
 				selectedShortcutLabel: nextConfig.selectedShortcutLabel,
 				agentAutonomousModeEnabled: nextConfig.agentAutonomousModeEnabled,
 				readyForReviewNotificationsEnabled: nextConfig.readyForReviewNotificationsEnabled,
@@ -791,7 +904,8 @@ export async function updateGlobalRuntimeConfig(
 			return createRuntimeConfigStateFromValues({
 				globalConfigPath,
 				projectConfigPath: current.projectConfigPath,
-				selectedAgentId: nextConfig.selectedAgentId,
+				agentConfigPath,
+				agentPreferences: nextConfig.agentPreferences,
 				selectedShortcutLabel: nextConfig.selectedShortcutLabel,
 				agentAutonomousModeEnabled: nextConfig.agentAutonomousModeEnabled,
 				readyForReviewNotificationsEnabled: nextConfig.readyForReviewNotificationsEnabled,

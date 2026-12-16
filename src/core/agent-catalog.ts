@@ -68,17 +68,17 @@ export const RUNTIME_AGENT_CATALOG: RuntimeAgentCatalogEntry[] = [
 	},
 ];
 
-// Temporarily keep launch support scoped to the core agent set.
-// Re-enable additional CLIs by uncommenting entries below when ready.
+// Launch-supported agents. This order is also the default order of the agent
+// list in Settings for agents not yet present in `~/.kanban/agents.json`.
 export const RUNTIME_LAUNCH_SUPPORTED_AGENT_IDS: readonly RuntimeAgentId[] = [
 	"kiro",
 	"claude",
 	"cline",
-	// Hidden from the UI; re-enable by uncommenting.
-	// "codex",
-	// "droid",
-	// "opencode",
-	// "gemini",
+	// Additional CLIs, alphabetical.
+	"codex",
+	"droid",
+	"gemini",
+	"opencode",
 ];
 
 const RUNTIME_LAUNCH_SUPPORTED_AGENT_ID_SET = new Set<RuntimeAgentId>(RUNTIME_LAUNCH_SUPPORTED_AGENT_IDS);
@@ -87,8 +87,12 @@ export function isRuntimeAgentLaunchSupported(agentId: RuntimeAgentId): boolean 
 	return RUNTIME_LAUNCH_SUPPORTED_AGENT_ID_SET.has(agentId);
 }
 
+/** Launch-supported catalog entries, in `RUNTIME_LAUNCH_SUPPORTED_AGENT_IDS` order. */
 export function getRuntimeLaunchSupportedAgentCatalog(): RuntimeAgentCatalogEntry[] {
-	return RUNTIME_AGENT_CATALOG.filter((entry) => isRuntimeAgentLaunchSupported(entry.id));
+	return RUNTIME_LAUNCH_SUPPORTED_AGENT_IDS.flatMap((agentId) => {
+		const entry = RUNTIME_AGENT_CATALOG.find((candidate) => candidate.id === agentId);
+		return entry ? [entry] : [];
+	});
 }
 
 export function getRuntimeAgentCatalogEntry(agentId: RuntimeAgentId): RuntimeAgentCatalogEntry | null {

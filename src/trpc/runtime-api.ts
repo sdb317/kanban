@@ -13,42 +13,46 @@ import { createClineProviderService } from "../cline-sdk/cline-provider-service"
 import { isClineClearSlashCommand } from "../cline-sdk/cline-slash-commands";
 import type { ClineTaskSessionService } from "../cline-sdk/cline-task-session-service";
 import type { RuntimeConfigState } from "../config/runtime-config";
-import { updateGlobalRuntimeConfig, updateRuntimeConfig } from "../config/runtime-config";
+import {
+	refreshRuntimeConfigAgentPreferences,
+	updateGlobalRuntimeConfig,
+	updateRuntimeConfig,
+} from "../config/runtime-config";
 import { WORKTREES_REQUIRE_GIT_MESSAGE } from "../config/worktree-setting";
 import type {
-    RuntimeCommandRunResponse,
-    RuntimeRunUpdateResponse,
-    RuntimeUpdateStatusResponse,
+	RuntimeCommandRunResponse,
+	RuntimeRunUpdateResponse,
+	RuntimeUpdateStatusResponse,
 } from "../core/api-contract";
 import {
-    parseClineAccountSwitchRequest,
-    parseClineAddProviderRequest,
-    parseClineDeviceAuthCompleteRequest,
-    parseClineMcpOAuthRequest,
-    parseClineMcpSettingsSaveRequest,
-    parseClineOauthLoginRequest,
-    parseClineProviderModelsRequest,
-    parseClineProviderSettingsSaveRequest,
-    parseClineUpdateProviderRequest,
-    parseCommandRunRequest,
-    parseRuntimeConfigSaveRequest,
-    parseShellSessionStartRequest,
-    parseTaskChatAbortRequest,
-    parseTaskChatCancelRequest,
-    parseTaskChatMessagesRequest,
-    parseTaskChatReloadRequest,
-    parseTaskChatSendRequest,
-    parseTaskSessionInputRequest,
-    parseTaskSessionStartRequest,
-    parseTaskSessionStopRequest,
+	parseClineAccountSwitchRequest,
+	parseClineAddProviderRequest,
+	parseClineDeviceAuthCompleteRequest,
+	parseClineMcpOAuthRequest,
+	parseClineMcpSettingsSaveRequest,
+	parseClineOauthLoginRequest,
+	parseClineProviderModelsRequest,
+	parseClineProviderSettingsSaveRequest,
+	parseClineUpdateProviderRequest,
+	parseCommandRunRequest,
+	parseRuntimeConfigSaveRequest,
+	parseShellSessionStartRequest,
+	parseTaskChatAbortRequest,
+	parseTaskChatCancelRequest,
+	parseTaskChatMessagesRequest,
+	parseTaskChatReloadRequest,
+	parseTaskChatSendRequest,
+	parseTaskSessionInputRequest,
+	parseTaskSessionStartRequest,
+	parseTaskSessionStopRequest,
 } from "../core/api-validation";
 import { isHomeAgentSessionId } from "../core/home-agent-session";
 import { resolveTaskTitle } from "../core/task-title.js";
 import { resolveAgentAppendSystemPrompt } from "../prompts/resolve-agent-append-prompt.js";
 import { openInBrowser } from "../server/browser";
+import { getTaskWorktreesRootPath, listWorkspaceIndexEntries } from "../state/workspace-state";
 import { buildRuntimeConfigResponse, resolveAgentCommand } from "../terminal/agent-registry";
 import type { TerminalSessionManager } from "../terminal/session-manager";
-import { getTaskWorktreesRootPath, listWorkspaceIndexEntries } from "../state/workspace-state";
 import { ProjectFolderUnavailableError } from "../workspace/in-place-task-workspace.js";
 import type { TaskWorkspaceProvider } from "../workspace/task-workspace-provider.js";
 import { captureTaskTurnCheckpoint } from "../workspace/turn-checkpoints";
@@ -91,6 +95,20 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 	const buildConfigResponse = (runtimeConfig: RuntimeConfigState) =>
 		buildRuntimeConfigResponse(runtimeConfig, clineProviderService.getProviderSettingsSummary());
 
+	// The active config is cached in memory; re-read the standalone agents file so
+	// external edits (e.g. a copied agents.json) apply without a restart.
+	const refreshActiveAgentPreferences = async (
+		workspaceScope: RuntimeTrpcWorkspaceScope | null,
+		runtimeConfig: RuntimeConfigState,
+	): Promise<RuntimeConfigState> => {
+		const refreshed = await refreshRuntimeConfigAgentPreferences(runtimeConfig);
+		const isActiveScope = !workspaceScope || workspaceScope.workspaceId === deps.getActiveWorkspaceId();
+		if (refreshed !== runtimeConfig && isActiveScope) {
+			deps.setActiveRuntimeConfig(refreshed);
+		}
+		return refreshed;
+	};
+
 	return {
 		loadConfig: async (workspaceScope) => {
 			const activeRuntimeConfig = deps.getActiveRuntimeConfig?.();
@@ -105,7 +123,7 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 			} else {
 				throw new Error("No active runtime config provider is available.");
 			}
-			return buildConfigResponse(scopedRuntimeConfig);
+			return buildConfigResponse(await refreshActiveAgentPreferences(workspaceScope, scopedRuntimeConfig));
 		},
 		saveConfig: async (workspaceScope, input) => {
 			const parsed = parseRuntimeConfigSaveRequest(input);
@@ -121,7 +139,10 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 							message: "No active runtime config is available.",
 						});
 					}
-					nextRuntimeConfig = await updateGlobalRuntimeConfig(activeRuntimeConfig, parsed);
+					nextRuntimeConfig = await updateGlobalRuntimeConfig(
+						await refreshRuntimeConfigAgentPreferences(activeRuntimeConfig),
+						parsed,
+					);
 				}
 			} catch (error) {
 				if (error instanceof TRPCError) {
@@ -171,7 +192,10 @@ export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrp
 					deps.broadcastTaskChatCleared?.(workspaceScope.workspaceId, body.taskId);
 				}
 				const requestedClineTaskMode = body.mode ?? "act";
-				const scopedRuntimeConfig = await deps.loadScopedRuntimeConfig(workspaceScope);
+				const scopedRuntimeConfig = await refreshActiveAgentPreferences(
+					workspaceScope,
+					await deps.loadScopedRuntimeConfig(workspaceScope),
+				);
 				const isHomeSession = isHomeAgentSessionId(body.taskId);
 				const provider = deps.resolveTaskWorkspaceProvider(workspaceScope.workspacePath, worktreesEnabled);
 				const taskCwd = isHomeSession

@@ -936,8 +936,17 @@ export const runtimeAgentDefinitionSchema = z.object({
 	defaultArgs: z.array(z.string()),
 	installed: z.boolean(),
 	configured: z.boolean(),
+	/** Whether the agent is offered in task agent pickers (from the agents config file). */
+	enabled: z.boolean(),
 });
 export type RuntimeAgentDefinition = z.infer<typeof runtimeAgentDefinitionSchema>;
+
+/** One entry of the user's ordered agent list. The top-most enabled entry is the default agent. */
+export const runtimeAgentPreferenceSchema = z.object({
+	id: runtimeAgentIdSchema,
+	enabled: z.boolean(),
+});
+export type RuntimeAgentPreference = z.infer<typeof runtimeAgentPreferenceSchema>;
 
 export const runtimeConfigResponseSchema = z.object({
 	selectedAgentId: runtimeAgentIdSchema,
@@ -947,8 +956,11 @@ export const runtimeConfigResponseSchema = z.object({
 	effectiveCommand: z.string().nullable(),
 	globalConfigPath: z.string(),
 	projectConfigPath: z.string().nullable(),
+	/** Standalone, portable file holding the ordered/enabled agent list. */
+	agentConfigPath: z.string(),
 	readyForReviewNotificationsEnabled: z.boolean(),
 	detectedCommands: z.array(z.string()),
+	/** Launch-supported agents in the user's configured order. */
 	agents: z.array(runtimeAgentDefinitionSchema),
 	shortcuts: z.array(runtimeProjectShortcutSchema),
 	clineProviderSettings: runtimeClineProviderSettingsSchema,
@@ -963,7 +975,10 @@ export const runtimeConfigResponseSchema = z.object({
 export type RuntimeConfigResponse = z.infer<typeof runtimeConfigResponseSchema>;
 
 export const runtimeConfigSaveRequestSchema = z.object({
+	/** Moves the agent to the top of the agent list (enabling it), making it the default. */
 	selectedAgentId: runtimeAgentIdSchema.optional(),
+	/** Full ordered agent list; takes precedence over `selectedAgentId`. */
+	agentPreferences: z.array(runtimeAgentPreferenceSchema).optional(),
 	selectedShortcutLabel: z.string().nullable().optional(),
 	agentAutonomousModeEnabled: z.boolean().optional(),
 	shortcuts: z.array(runtimeProjectShortcutSchema).optional(),

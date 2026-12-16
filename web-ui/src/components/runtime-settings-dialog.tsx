@@ -6,39 +6,43 @@ import * as RadixPopover from "@radix-ui/react-popover";
 import * as RadixSelect from "@radix-ui/react-select";
 import * as RadixSwitch from "@radix-ui/react-switch";
 import { getRuntimeAgentCatalogEntry, getRuntimeLaunchSupportedAgentCatalog } from "@runtime-agent-catalog";
+import {
+    areAgentPreferencesEqual,
+    normalizeAgentPreferences,
+    resolveDefaultAgentIdFromPreferences,
+} from "@runtime-agent-preferences";
 import { areRuntimeProjectShortcutsEqual } from "@runtime-shortcuts";
 import { WORKTREES_REQUIRE_GIT_MESSAGE } from "@runtime-worktree-setting";
 import {
-	Bell,
-	Bot,
-	Check,
-	ChevronDown,
-	Circle,
-	CircleDot,
-	ExternalLink,
-	FolderOpen,
-	GitCommit,
-	Palette,
-	Plus,
-	Settings,
-	SlidersHorizontal,
-	X,
+    Bell,
+    Bot,
+    Check,
+    ChevronDown,
+    ExternalLink,
+    FolderOpen,
+    GitCommit,
+    Palette,
+    Plus,
+    Settings,
+    SlidersHorizontal,
+    X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type AgentPreferenceRowModel, AgentPreferencesSection } from "@/components/settings/agent-preferences-section";
 import {
-	buildWorktreeSaveRequest,
-	type ProjectWorktreeOverrideChoice,
-	resolveProjectOverrideChoice,
+    buildWorktreeSaveRequest,
+    type ProjectWorktreeOverrideChoice,
+    resolveProjectOverrideChoice,
 } from "@/components/settings/build-worktree-save-request";
 import { WorktreeSettingsSection } from "@/components/settings/worktree-settings-section";
 import { AccountOrganizationSection } from "@/components/shared/account-organization-section";
 import { ClineSetupSection } from "@/components/shared/cline-setup-section";
 import {
-	getRuntimeShortcutIconComponent,
-	getRuntimeShortcutPickerOption,
-	RUNTIME_SHORTCUT_ICON_OPTIONS,
-	type RuntimeShortcutIconOption,
-	type RuntimeShortcutPickerIconId,
+    getRuntimeShortcutIconComponent,
+    getRuntimeShortcutPickerOption,
+    RUNTIME_SHORTCUT_ICON_OPTIONS,
+    type RuntimeShortcutIconOption,
+    type RuntimeShortcutPickerIconId,
 } from "@/components/shared/runtime-shortcut-icons";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
@@ -51,27 +55,20 @@ import { previewThemeId, readStoredThemeId, saveThemeId, THEME_GROUPS, THEMES, t
 import { useLayoutCustomizations } from "@/resize/layout-customizations";
 import { openFileOnHost } from "@/runtime/runtime-config-query";
 import type {
-	RuntimeAgentId,
-	RuntimeClineMcpServerAuthStatus,
-	RuntimeConfigResponse,
-	RuntimeProjectShortcut,
+    RuntimeAgentId,
+    RuntimeAgentPreference,
+    RuntimeClineMcpServerAuthStatus,
+    RuntimeConfigResponse,
+    RuntimeProjectShortcut,
 } from "@/runtime/types";
 import { useRuntimeConfig } from "@/runtime/use-runtime-config";
 import {
-	type BrowserNotificationPermission,
-	getBrowserNotificationPermission,
-	requestBrowserNotificationPermission,
+    type BrowserNotificationPermission,
+    getBrowserNotificationPermission,
+    requestBrowserNotificationPermission,
 } from "@/utils/notification-permission";
 import { formatPathForDisplay } from "@/utils/path-display";
 import { useUnmount, useWindowEvent } from "@/utils/react-use";
-
-interface RuntimeSettingsAgentRowModel {
-	id: RuntimeAgentId;
-	label: string;
-	binary: string;
-	command: string;
-	installed: boolean | null;
-}
 
 function quoteCommandPartForDisplay(part: string): string {
 	if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(part)) {
@@ -98,8 +95,6 @@ const GIT_PROMPT_VARIANT_OPTIONS: Array<{ value: TaskGitAction; label: string }>
 ];
 
 export type RuntimeSettingsSection = "shortcuts";
-
-const SETTINGS_AGENT_ORDER: readonly RuntimeAgentId[] = ["kiro", "claude", "cline"];
 
 type SettingsNavId = "general" | "cline" | "git-prompts" | "notifications" | "appearance" | "project";
 
@@ -149,83 +144,17 @@ function getNextShortcutLabel(shortcuts: RuntimeProjectShortcut[], baseLabel: st
 	return `${baseLabel} ${suffix}`;
 }
 
-function AgentRow({
-	agent,
-	isSelected,
-	onSelect,
-	disabled,
-}: {
-	agent: RuntimeSettingsAgentRowModel;
-	isSelected: boolean;
-	onSelect: () => void;
-	disabled: boolean;
-}): React.ReactElement {
-	const installUrl = getRuntimeAgentCatalogEntry(agent.id)?.installUrl;
-	const isNativeCline = agent.id === "cline";
-	const isInstalled = agent.installed === true;
-	const isInstallStatusPending = !isNativeCline && agent.installed === null;
-
-	return (
-		<div
-			role="button"
-			tabIndex={0}
-			onClick={() => {
-				if (isInstalled && !disabled) {
-					onSelect();
-				}
-			}}
-			onKeyDown={(event) => {
-				if (event.key === "Enter" && isInstalled && !disabled) {
-					onSelect();
-				}
-			}}
-			className="flex items-center justify-between gap-3 py-1.5"
-			style={{ cursor: isInstalled ? "pointer" : "default" }}
-		>
-			<div className="flex items-start gap-2 min-w-0">
-				{isSelected ? (
-					<CircleDot size={16} className="text-accent mt-0.5 shrink-0" />
-				) : (
-					<Circle
-						size={16}
-						className={cn("mt-0.5 shrink-0", !isInstalled ? "text-text-tertiary" : "text-text-secondary")}
-					/>
-				)}
-				<div className="min-w-0">
-					<div className="flex items-center gap-2">
-						<span className="text-[13px] text-text-primary">{agent.label}</span>
-						{!isNativeCline && isInstalled ? (
-							<span className="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium bg-status-green/10 text-status-green">
-								Installed
-							</span>
-						) : isInstallStatusPending ? (
-							<span className="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium bg-surface-3 text-text-secondary">
-								Checking...
-							</span>
-						) : null}
-					</div>
-					{agent.command ? (
-						<p className="text-text-secondary font-mono text-xs mt-0.5 m-0">{agent.command}</p>
-					) : null}
-				</div>
-			</div>
-			{!isNativeCline && agent.installed === false && installUrl ? (
-				<a
-					href={installUrl}
-					target="_blank"
-					rel="noreferrer"
-					onClick={(event: React.MouseEvent) => event.stopPropagation()}
-					className="inline-flex items-center justify-center rounded-md font-medium duration-150 cursor-default select-none h-7 px-2 text-xs bg-surface-2 border border-border text-text-primary hover:bg-surface-3 hover:border-border-bright"
-				>
-					Install
-				</a>
-			) : !isNativeCline && agent.installed === false ? (
-				<Button size="sm" disabled>
-					Install
-				</Button>
-			) : null}
-		</div>
-	);
+function moveAgentPreference(
+	preferences: RuntimeAgentPreference[],
+	fromIndex: number,
+	toIndex: number,
+): RuntimeAgentPreference[] {
+	const next = [...preferences];
+	const [moved] = next.splice(fromIndex, 1);
+	if (moved) {
+		next.splice(toIndex, 0, moved);
+	}
+	return next;
 }
 
 function InlineUtilityButton({
@@ -373,7 +302,9 @@ export function RuntimeSettingsDialog({
 }): React.ReactElement {
 	const { config, isLoading, isSaving, save, refresh } = useRuntimeConfig(open, workspaceId, initialConfig);
 	const { resetLayoutCustomizations } = useLayoutCustomizations();
-	const [selectedAgentId, setSelectedAgentId] = useState<RuntimeAgentId>("claude");
+	const [agentPreferences, setAgentPreferences] = useState<RuntimeAgentPreference[]>(() =>
+		normalizeAgentPreferences(null),
+	);
 	const [agentAutonomousModeEnabled, setAgentAutonomousModeEnabled] = useState(true);
 	const [readyForReviewNotificationsEnabled, setReadyForReviewNotificationsEnabled] = useState(true);
 	const [initialThemeId, setInitialThemeId] = useState<ThemeId>(readStoredThemeId);
@@ -415,32 +346,44 @@ export function RuntimeSettingsDialog({
 		setNotificationPermission(getBrowserNotificationPermission());
 	}, []);
 
-	const supportedAgents = useMemo<RuntimeSettingsAgentRowModel[]>(() => {
-		const agents =
-			config?.agents.map((agent) => ({
-				id: agent.id,
-				label: agent.label,
-				binary: agent.binary,
-				installed: agent.id === "cline" ? true : agent.installed,
-			})) ??
-			getRuntimeLaunchSupportedAgentCatalog().map((agent) => ({
-				id: agent.id,
-				label: agent.label,
-				binary: agent.binary,
-				installed: agent.id === "cline" ? true : null,
-			}));
-		const orderIndexByAgentId = new Map(SETTINGS_AGENT_ORDER.map((agentId, index) => [agentId, index] as const));
-		const orderedAgents = [...agents].sort((left, right) => {
-			const leftOrderIndex = orderIndexByAgentId.get(left.id) ?? Number.MAX_SAFE_INTEGER;
-			const rightOrderIndex = orderIndexByAgentId.get(right.id) ?? Number.MAX_SAFE_INTEGER;
-			return leftOrderIndex - rightOrderIndex;
+	// Persisted agent order/enabled state; the runtime returns agents already in configured order.
+	const initialAgentPreferences = useMemo<RuntimeAgentPreference[]>(
+		() =>
+			normalizeAgentPreferences(config?.agents.map((agent) => ({ id: agent.id, enabled: agent.enabled })) ?? null),
+		[config?.agents],
+	);
+	const selectedAgentId = resolveDefaultAgentIdFromPreferences(agentPreferences, "kiro");
+	const displayedAgents = useMemo<AgentPreferenceRowModel[]>(() => {
+		const catalog = getRuntimeLaunchSupportedAgentCatalog();
+		return agentPreferences.flatMap((preference) => {
+			const catalogEntry = catalog.find((entry) => entry.id === preference.id);
+			if (!catalogEntry) {
+				return [];
+			}
+			const runtimeAgent = config?.agents.find((agent) => agent.id === preference.id);
+			return [
+				{
+					id: preference.id,
+					label: runtimeAgent?.label ?? catalogEntry.label,
+					command: buildDisplayedAgentCommand(
+						preference.id,
+						runtimeAgent?.binary ?? catalogEntry.binary,
+						agentAutonomousModeEnabled,
+					),
+					installed: preference.id === "cline" ? true : (runtimeAgent?.installed ?? null),
+					enabled: preference.enabled,
+				},
+			];
 		});
-		return orderedAgents.map((agent) => ({
-			...agent,
-			command: buildDisplayedAgentCommand(agent.id, agent.binary, agentAutonomousModeEnabled),
-		}));
-	}, [agentAutonomousModeEnabled, config?.agents]);
-	const displayedAgents = useMemo(() => supportedAgents, [supportedAgents]);
+	}, [agentAutonomousModeEnabled, agentPreferences, config?.agents]);
+	const handleReorderAgents = useCallback((fromIndex: number, toIndex: number) => {
+		setAgentPreferences((current) => moveAgentPreference(current, fromIndex, toIndex));
+	}, []);
+	const handleAgentEnabledChange = useCallback((agentId: RuntimeAgentId, enabled: boolean) => {
+		setAgentPreferences((current) =>
+			current.map((preference) => (preference.id === agentId ? { ...preference, enabled } : preference)),
+		);
+	}, []);
 	// Effective setting given the current drafts; drives the commit/PR template visibility (Req 7.7).
 	const effectiveWorktreesEnabled =
 		draftProjectOverride === "on" ? true : draftProjectOverride === "off" ? false : draftGlobalWorktreesEnabled;
@@ -453,10 +396,6 @@ export function RuntimeSettingsDialog({
 			),
 		[effectiveWorktreesEnabled, selectedAgentId],
 	);
-	const configuredAgentId = config?.selectedAgentId ?? null;
-	const firstInstalledAgentId = displayedAgents.find((agent) => agent.installed)?.id;
-	const fallbackAgentId = firstInstalledAgentId ?? displayedAgents[0]?.id ?? "claude";
-	const initialSelectedAgentId = configuredAgentId ?? fallbackAgentId;
 	const initialAgentAutonomousModeEnabled = config?.agentAutonomousModeEnabled ?? true;
 	const initialReadyForReviewNotificationsEnabled = config?.readyForReviewNotificationsEnabled ?? true;
 	const initialShortcuts = config?.shortcuts ?? [];
@@ -483,7 +422,7 @@ export function RuntimeSettingsDialog({
 		if (!config) {
 			return false;
 		}
-		if (selectedAgentId !== initialSelectedAgentId) {
+		if (!areAgentPreferencesEqual(agentPreferences, initialAgentPreferences)) {
 			return true;
 		}
 		if (agentAutonomousModeEnabled !== initialAgentAutonomousModeEnabled) {
@@ -522,6 +461,7 @@ export function RuntimeSettingsDialog({
 		);
 	}, [
 		agentAutonomousModeEnabled,
+		agentPreferences,
 		clineMcpSettings.hasUnsavedChanges,
 		clineSettings.hasUnsavedChanges,
 		commitPromptTemplate,
@@ -530,17 +470,16 @@ export function RuntimeSettingsDialog({
 		draftProjectOverride,
 		draftThemeId,
 		initialAgentAutonomousModeEnabled,
+		initialAgentPreferences,
 		initialCommitPromptTemplate,
 		initialGlobalWorktreesEnabled,
 		initialOpenPrPromptTemplate,
 		initialProjectOverride,
 		initialReadyForReviewNotificationsEnabled,
-		initialSelectedAgentId,
 		initialShortcuts,
 		initialThemeId,
 		openPrPromptTemplate,
 		readyForReviewNotificationsEnabled,
-		selectedAgentId,
 		shortcuts,
 	]);
 
@@ -548,7 +487,7 @@ export function RuntimeSettingsDialog({
 		if (!open) {
 			return;
 		}
-		setSelectedAgentId(configuredAgentId ?? fallbackAgentId);
+		setAgentPreferences(initialAgentPreferences);
 		setAgentAutonomousModeEnabled(config?.agentAutonomousModeEnabled ?? true);
 		setReadyForReviewNotificationsEnabled(config?.readyForReviewNotificationsEnabled ?? true);
 		setShortcuts(config?.shortcuts ?? []);
@@ -569,9 +508,8 @@ export function RuntimeSettingsDialog({
 		config?.projectConfigPath,
 		config?.projectWorktreesEnabled,
 		config?.readyForReviewNotificationsEnabled,
-		config?.selectedAgentId,
 		config?.shortcuts,
-		fallbackAgentId,
+		initialAgentPreferences,
 		open,
 	]);
 
@@ -711,7 +649,9 @@ export function RuntimeSettingsDialog({
 		}
 		const selectedAgent = displayedAgents.find((agent) => agent.id === selectedAgentId);
 		if (!selectedAgent || selectedAgent.installed !== true) {
-			setSaveError("Selected agent is not installed. Install it first or choose an installed agent.");
+			setSaveError(
+				"The default agent (top enabled agent) is not installed. Install it or move an installed agent to the top.",
+			);
 			return;
 		}
 		const shouldRequestNotificationPermission =
@@ -749,7 +689,7 @@ export function RuntimeSettingsDialog({
 			},
 		);
 		const saveResult = await save({
-			selectedAgentId,
+			agentPreferences,
 			agentAutonomousModeEnabled,
 			readyForReviewNotificationsEnabled,
 			shortcuts,
@@ -840,17 +780,33 @@ export function RuntimeSettingsDialog({
 					</div>
 					<div className="rounded-lg border border-border bg-surface-0 px-4 py-3 mb-4">
 						<h6 className="text-[12px] font-semibold uppercase tracking-wider text-text-secondary m-0 mb-1">
-							Agent
+							Agents
 						</h6>
-						{displayedAgents.map((agent) => (
-							<AgentRow
-								key={agent.id}
-								agent={agent}
-								isSelected={agent.id === selectedAgentId}
-								onSelect={() => setSelectedAgentId(agent.id)}
-								disabled={controlsDisabled}
-							/>
-						))}
+						<p className="text-text-secondary text-[13px] mt-0 mb-2">
+							Drag to reorder. The top enabled agent is the default for new tasks; disabled agents are hidden
+							from the task agent picker.
+						</p>
+						<AgentPreferencesSection
+							agents={displayedAgents}
+							defaultAgentId={selectedAgentId}
+							onReorder={handleReorderAgents}
+							onEnabledChange={handleAgentEnabledChange}
+							disabled={controlsDisabled}
+						/>
+						{config?.agentConfigPath ? (
+							<p className="text-text-tertiary text-xs mt-2 mb-0 flex items-center gap-1 min-w-0">
+								<span className="shrink-0">Stored in</span>
+								<button
+									type="button"
+									onClick={() => handleOpenFilePath(config.agentConfigPath)}
+									className="font-mono truncate text-text-secondary hover:text-text-primary underline-offset-2 hover:underline bg-transparent border-0 p-0 cursor-pointer"
+									title={config.agentConfigPath}
+								>
+									{formatPathForDisplay(config.agentConfigPath)}
+									<ExternalLink size={12} className="inline ml-1.5 align-middle" />
+								</button>
+							</p>
+						) : null}
 						{config === null ? (
 							<p className="text-text-secondary py-2">Checking which CLIs are installed for this project...</p>
 						) : null}

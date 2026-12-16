@@ -63,20 +63,27 @@ export function detectInstalledCommands(): string[] {
 
 function getCuratedDefinitions(runtimeConfig: RuntimeConfigState, detected: string[]): RuntimeAgentDefinition[] {
 	const detectedSet = new Set(detected);
-	return getRuntimeLaunchSupportedAgentCatalog().map((entry) => {
+	const catalog = getRuntimeLaunchSupportedAgentCatalog();
+	const definitions: RuntimeAgentDefinition[] = [];
+	// Follow the user's configured order; preferences always cover every launch-supported agent.
+	for (const preference of runtimeConfig.agentPreferences) {
+		const entry = catalog.find((candidate) => candidate.id === preference.id);
+		if (!entry) {
+			continue;
+		}
 		const defaultArgs = getDefaultArgs(entry.id);
-		const command = joinCommand(entry.binary, defaultArgs);
-		const isInstalled = entry.id === "cline" ? true : detectedSet.has(entry.binary);
-		return {
+		definitions.push({
 			id: entry.id,
 			label: entry.label,
 			binary: entry.binary,
-			command,
+			command: joinCommand(entry.binary, defaultArgs),
 			defaultArgs,
-			installed: isInstalled,
+			installed: entry.id === "cline" ? true : detectedSet.has(entry.binary),
 			configured: runtimeConfig.selectedAgentId === entry.id,
-		};
-	});
+			enabled: preference.enabled,
+		});
+	}
+	return definitions;
 }
 
 export function resolveAgentCommand(runtimeConfig: RuntimeConfigState): ResolvedAgentCommand | null {
@@ -115,6 +122,7 @@ export function buildRuntimeConfigResponse(
 		effectiveCommand,
 		globalConfigPath: runtimeConfig.globalConfigPath,
 		projectConfigPath: runtimeConfig.projectConfigPath,
+		agentConfigPath: runtimeConfig.agentConfigPath,
 		readyForReviewNotificationsEnabled: runtimeConfig.readyForReviewNotificationsEnabled,
 		detectedCommands,
 		agents,

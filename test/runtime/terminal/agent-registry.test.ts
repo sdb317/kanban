@@ -19,6 +19,12 @@ function createRuntimeConfigState(overrides: Partial<RuntimeConfigState> = {}): 
 	return {
 		globalConfigPath: "/tmp/global-config.json",
 		projectConfigPath: "/tmp/project-config.json",
+		agentConfigPath: "/tmp/agents.json",
+		agentPreferences: [
+			{ id: "kiro", enabled: true },
+			{ id: "claude", enabled: true },
+			{ id: "cline", enabled: true },
+		],
 		selectedAgentId: "claude",
 		selectedShortcutLabel: null,
 		agentAutonomousModeEnabled: true,

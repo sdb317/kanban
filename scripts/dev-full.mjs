@@ -50,7 +50,11 @@ function findPort(start, reserved = new Set()) {
 	});
 }
 
-function waitForPort(port, timeout = 15000) {
+// Generous default: tsx cold-transpiling the CLI graph can take well over 15s
+// on Windows. Override with KANBAN_DEV_RUNTIME_START_TIMEOUT_MS.
+const runtimeStartTimeoutMs = Number(process.env.KANBAN_DEV_RUNTIME_START_TIMEOUT_MS) || 90000;
+
+function waitForPort(port, timeout = runtimeStartTimeoutMs) {
 	const start = Date.now();
 	return new Promise((resolve, reject) => {
 		function attempt() {
@@ -96,8 +100,12 @@ const env = {
 	KANBAN_WEB_UI_PORT: String(webUiPort),
 };
 
-const tsxBin = isWindows ? "node_modules/.bin/tsx.cmd" : "node_modules/.bin/tsx";
-const runtime = spawn(tsxBin, ["watch", "src/cli.ts", ...runtimeCliArgs], {
+// Run tsx's JS entry with the current Node binary instead of the .bin shim.
+// Node refuses to spawn .cmd files without `shell: true` on Windows
+// (CVE-2024-27980 -> spawn EINVAL), and going through a shell would require
+// manual quoting of user-supplied runtime args.
+const tsxCli = join(process.cwd(), "node_modules", "tsx", "dist", "cli.mjs");
+const runtime = spawn(process.execPath, [tsxCli, "watch", "src/cli.ts", ...runtimeCliArgs], {
 	env,
 	stdio: "inherit",
 });

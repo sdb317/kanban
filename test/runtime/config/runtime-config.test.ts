@@ -4,12 +4,14 @@ import { delimiter, join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
-    loadGlobalRuntimeConfig,
-    loadRuntimeConfig,
-    pickBestInstalledAgentIdFromDetected,
-    saveRuntimeConfig,
-    updateRuntimeConfig,
+	loadGlobalRuntimeConfig,
+	loadRuntimeConfig,
+	pickBestInstalledAgentIdFromDetected,
+	refreshRuntimeConfigAgentPreferences,
+	saveRuntimeConfig,
+	updateRuntimeConfig,
 } from "../../../src/config/runtime-config";
+import { RUNTIME_LAUNCH_SUPPORTED_AGENT_IDS } from "../../../src/core/agent-catalog";
 import { createTempDir } from "../../utilities/temp-dir";
 
 function withTemporaryEnv<T>(
@@ -98,9 +100,7 @@ describe.sequential("runtime-config auto agent selection", () => {
 				await withTemporaryEnv({ home: tempHome, pathPrefix: isolatedPath, replacePath: true }, async () => {
 					const state = await loadRuntimeConfig(tempProject);
 					expect(state.selectedAgentId).toBe("claude");
-					const persisted = JSON.parse(
-						readFileSync(join(tempHome, ".kanban", "config.json"), "utf8"),
-					) as {
+					const persisted = JSON.parse(readFileSync(join(tempHome, ".kanban", "config.json"), "utf8")) as {
 						selectedAgentId?: string;
 						agentAutonomousModeEnabled?: boolean;
 						readyForReviewNotificationsEnabled?: boolean;
@@ -177,14 +177,15 @@ describe.sequential("runtime-config auto agent selection", () => {
 				expect(updated.selectedAgentId).toBe("claude");
 				expect(updated.projectConfigPath).toBeNull();
 
-				const globalPayload = JSON.parse(
-					readFileSync(join(tempHome, ".kanban", "config.json"), "utf8"),
-				) as {
+				const globalPayload = JSON.parse(readFileSync(join(tempHome, ".kanban", "config.json"), "utf8")) as {
 					selectedAgentId?: string;
 					shortcuts?: unknown;
 				};
-				expect(globalPayload.selectedAgentId).toBe("claude");
 				expect(globalPayload.shortcuts).toBeUndefined();
+				const agentsPayload = JSON.parse(readFileSync(join(tempHome, ".kanban", "agents.json"), "utf8")) as {
+					agents: Array<{ id: string; enabled: boolean }>;
+				};
+				expect(agentsPayload.agents[0]).toEqual({ id: "claude", enabled: true });
 			});
 		} finally {
 			cleanupHome();
@@ -221,7 +222,7 @@ describe.sequential("runtime-config auto agent selection", () => {
 				join(runtimeConfigDir, "config.json"),
 				JSON.stringify(
 					{
-						selectedAgentId: "gemini",
+						selectedAgentId: "not-a-real-agent",
 					},
 					null,
 					2,
@@ -296,9 +297,7 @@ describe.sequential("runtime-config auto agent selection", () => {
 					openPrPromptTemplate: current.openPrPromptTemplateDefault,
 				});
 
-				const globalPayload = JSON.parse(
-					readFileSync(join(tempHome, ".kanban", "config.json"), "utf8"),
-				) as {
+				const globalPayload = JSON.parse(readFileSync(join(tempHome, ".kanban", "config.json"), "utf8")) as {
 					selectedAgentId?: string;
 					agentAutonomousModeEnabled?: boolean;
 					readyForReviewNotificationsEnabled?: boolean;
@@ -394,15 +393,14 @@ describe.sequential("runtime-config auto agent selection", () => {
 				});
 				expect(updated.selectedAgentId).toBe("claude");
 
-				const globalPayload = JSON.parse(
-					readFileSync(join(tempHome, ".kanban", "config.json"), "utf8"),
-				) as {
+				const globalPayload = JSON.parse(readFileSync(join(tempHome, ".kanban", "config.json"), "utf8")) as {
 					selectedAgentId?: string;
 					selectedShortcutLabel?: string;
 					agentAutonomousModeEnabled?: boolean;
 					readyForReviewNotificationsEnabled?: boolean;
 				};
-				expect(globalPayload.selectedAgentId).toBe("claude");
+				// The default agent is persisted in the standalone agents file, not config.json.
+				expect(globalPayload.selectedAgentId).toBeUndefined();
 				expect(globalPayload.selectedShortcutLabel).toBeUndefined();
 				expect(globalPayload.agentAutonomousModeEnabled).toBeUndefined();
 				expect(globalPayload.readyForReviewNotificationsEnabled).toBeUndefined();
@@ -426,9 +424,7 @@ describe.sequential("runtime-config auto agent selection", () => {
 				});
 				expect(updated.agentAutonomousModeEnabled).toBe(false);
 
-				const globalPayload = JSON.parse(
-					readFileSync(join(tempHome, ".kanban", "config.json"), "utf8"),
-				) as {
+				const globalPayload = JSON.parse(readFileSync(join(tempHome, ".kanban", "config.json"), "utf8")) as {
 					agentAutonomousModeEnabled?: boolean;
 				};
 				expect(globalPayload.agentAutonomousModeEnabled).toBe(false);
@@ -465,6 +461,134 @@ describe.sequential("runtime-config auto agent selection", () => {
 				const reloaded = await loadRuntimeConfig(tempProject);
 				expect(reloaded.selectedAgentId).toBe("claude");
 				expect(reloaded.agentAutonomousModeEnabled).toBe(false);
+			});
+		} finally {
+			cleanupProject();
+			cleanupHome();
+		}
+	});
+});
+
+describe.sequential("runtime-config agents file", () => {
+	const ALL_AGENT_IDS = [...RUNTIME_LAUNCH_SUPPORTED_AGENT_IDS];
+
+	function readAgentsFile(home: string): { agents: Array<{ id: string; enabled: boolean }> } {
+		return JSON.parse(readFileSync(join(home, ".kanban", "agents.json"), "utf8")) as {
+			agents: Array<{ id: string; enabled: boolean }>;
+		};
+	}
+
+	it("uses the top-most enabled agent from agents.json as the default", async () => {
+		const { path: tempHome, cleanup: cleanupHome } = createTempDir("kanban-home-agents-file-load-");
+		const { path: tempProject, cleanup: cleanupProject } = createTempDir("kanban-project-agents-file-load-");
+
+		try {
+			mkdirSync(join(tempHome, ".kanban"), { recursive: true });
+			writeFileSync(join(tempHome, ".kanban", "config.json"), JSON.stringify({ selectedAgentId: "kiro" }), "utf8");
+			writeFileSync(
+				join(tempHome, ".kanban", "agents.json"),
+				JSON.stringify({
+					agents: [
+						{ id: "kiro", enabled: false },
+						{ id: "cline", enabled: true },
+					],
+				}),
+				"utf8",
+			);
+
+			await withTemporaryEnv({ home: tempHome }, async () => {
+				const state = await loadRuntimeConfig(tempProject);
+				expect(state.agentConfigPath).toBe(join(tempHome, ".kanban", "agents.json"));
+				// agents.json wins over the legacy selectedAgentId in config.json.
+				expect(state.selectedAgentId).toBe("cline");
+				expect(state.agentPreferences).toEqual([
+					{ id: "kiro", enabled: false },
+					{ id: "cline", enabled: true },
+					...ALL_AGENT_IDS.filter((id) => id !== "kiro" && id !== "cline").map((id) => ({ id, enabled: true })),
+				]);
+			});
+		} finally {
+			cleanupProject();
+			cleanupHome();
+		}
+	});
+
+	it("migrates the legacy selected agent to the top when no agents file exists", async () => {
+		const { path: tempHome, cleanup: cleanupHome } = createTempDir("kanban-home-agents-file-legacy-");
+		const { path: tempProject, cleanup: cleanupProject } = createTempDir("kanban-project-agents-file-legacy-");
+
+		try {
+			mkdirSync(join(tempHome, ".kanban"), { recursive: true });
+			writeFileSync(join(tempHome, ".kanban", "config.json"), JSON.stringify({ selectedAgentId: "cline" }), "utf8");
+
+			await withTemporaryEnv({ home: tempHome }, async () => {
+				const state = await loadRuntimeConfig(tempProject);
+				expect(state.selectedAgentId).toBe("cline");
+				expect(state.agentPreferences.map((preference) => preference.id)).toEqual([
+					"cline",
+					...ALL_AGENT_IDS.filter((id) => id !== "cline"),
+				]);
+				expect(existsSync(join(tempHome, ".kanban", "agents.json"))).toBe(false);
+			});
+		} finally {
+			cleanupProject();
+			cleanupHome();
+		}
+	});
+
+	it("persists an ordered agent list and reloads it", async () => {
+		const { path: tempHome, cleanup: cleanupHome } = createTempDir("kanban-home-agents-file-save-");
+		const { path: tempProject, cleanup: cleanupProject } = createTempDir("kanban-project-agents-file-save-");
+
+		try {
+			await withTemporaryEnv({ home: tempHome }, async () => {
+				await loadRuntimeConfig(tempProject);
+				const updated = await updateRuntimeConfig(tempProject, {
+					agentPreferences: [
+						{ id: "claude", enabled: false },
+						{ id: "kiro", enabled: true },
+						{ id: "cline", enabled: true },
+					],
+				});
+				expect(updated.selectedAgentId).toBe("kiro");
+				expect(readAgentsFile(tempHome).agents).toEqual([
+					{ id: "claude", enabled: false },
+					{ id: "kiro", enabled: true },
+					{ id: "cline", enabled: true },
+					...ALL_AGENT_IDS.slice(3).map((id) => ({ id, enabled: true })),
+				]);
+
+				const reloaded = await loadRuntimeConfig(tempProject);
+				expect(reloaded.agentPreferences).toEqual(updated.agentPreferences);
+				expect(reloaded.selectedAgentId).toBe("kiro");
+			});
+		} finally {
+			cleanupProject();
+			cleanupHome();
+		}
+	});
+
+	it("picks up external edits to the agents file on refresh", async () => {
+		const { path: tempHome, cleanup: cleanupHome } = createTempDir("kanban-home-agents-file-refresh-");
+		const { path: tempProject, cleanup: cleanupProject } = createTempDir("kanban-project-agents-file-refresh-");
+
+		try {
+			await withTemporaryEnv({ home: tempHome }, async () => {
+				const state = await updateRuntimeConfig(tempProject, { selectedAgentId: "kiro" });
+				expect(await refreshRuntimeConfigAgentPreferences(state)).toBe(state);
+
+				mkdirSync(join(tempHome, ".kanban"), { recursive: true });
+				writeFileSync(
+					join(tempHome, ".kanban", "agents.json"),
+					JSON.stringify({ agents: [{ id: "claude", enabled: true }] }),
+					"utf8",
+				);
+				const refreshed = await refreshRuntimeConfigAgentPreferences(state);
+				expect(refreshed.selectedAgentId).toBe("claude");
+				expect(refreshed.agentPreferences.map((preference) => preference.id)).toEqual([
+					"claude",
+					...ALL_AGENT_IDS.filter((id) => id !== "claude"),
+				]);
 			});
 		} finally {
 			cleanupProject();

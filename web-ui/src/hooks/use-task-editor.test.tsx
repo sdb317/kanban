@@ -36,6 +36,9 @@ function createBoard(tasks: BoardCard[] = []): BoardData {
 interface HookSnapshot {
 	board: BoardData;
 	isInlineTaskCreateOpen: boolean;
+	newTaskTitle: string;
+	setNewTaskTitle: (value: string) => void;
+	handleCancelCreateTask: () => void;
 	newTaskPrompt: string;
 	newTaskImages: TaskImage[];
 	newTaskBranchRef: string;
@@ -93,6 +96,9 @@ function HookHarness({
 		onSnapshot({
 			board,
 			isInlineTaskCreateOpen: editor.isInlineTaskCreateOpen,
+			newTaskTitle: editor.newTaskTitle,
+			setNewTaskTitle: editor.setNewTaskTitle,
+			handleCancelCreateTask: editor.handleCancelCreateTask,
 			newTaskPrompt: editor.newTaskPrompt,
 			newTaskImages: editor.newTaskImages,
 			newTaskBranchRef: editor.newTaskBranchRef,
@@ -129,6 +135,9 @@ function HookHarness({
 		editor.handleSaveAndStartEditedTask,
 		editor.isEditTaskStartInPlanModeDisabled,
 		editor.isInlineTaskCreateOpen,
+		editor.newTaskTitle,
+		editor.setNewTaskTitle,
+		editor.handleCancelCreateTask,
 		editor.newTaskPrompt,
 		editor.newTaskImages,
 		editor.newTaskBranchRef,
@@ -474,5 +483,108 @@ describe("useTaskEditor", () => {
 				reasoningEffort: "medium",
 			});
 		}
+	});
+
+	describe("new task title override", () => {
+		async function renderHarness(): Promise<() => HookSnapshot> {
+			let latestSnapshot: HookSnapshot | null = null;
+			await act(async () => {
+				root.render(
+					<HookHarness
+						initialBoard={createBoard()}
+						onSnapshot={(snapshot) => {
+							latestSnapshot = snapshot;
+						}}
+					/>,
+				);
+			});
+			await act(async () => {
+				requireSnapshot(latestSnapshot).handleOpenCreateTask();
+			});
+			return () => requireSnapshot(latestSnapshot);
+		}
+
+		function backlogTitles(snapshot: HookSnapshot): string[] {
+			return (snapshot.board.columns[0]?.cards ?? []).map((card) => card.title);
+		}
+
+		it("uses the explicit title instead of the prompt's first line", async () => {
+			const snapshot = await renderHarness();
+			await act(async () => {
+				snapshot().setNewTaskTitle("Auth cleanup");
+				snapshot().setNewTaskPrompt("Refactor the login redirect.\nAlso tidy the session store.");
+			});
+			await act(async () => {
+				snapshot().handleCreateTask();
+			});
+
+			expect(backlogTitles(snapshot())).toEqual(["Auth cleanup"]);
+		});
+
+		it("derives the title from the prompt when the title is whitespace-only", async () => {
+			const snapshot = await renderHarness();
+			await act(async () => {
+				snapshot().setNewTaskTitle("   ");
+				snapshot().setNewTaskPrompt("Refactor the login redirect.\nMore detail.");
+			});
+			await act(async () => {
+				snapshot().handleCreateTask();
+			});
+
+			expect(backlogTitles(snapshot())).toEqual(["Refactor the login redirect."]);
+		});
+
+		it("truncates an overlong explicit title", async () => {
+			const snapshot = await renderHarness();
+			await act(async () => {
+				snapshot().setNewTaskTitle("x".repeat(120));
+				snapshot().setNewTaskPrompt("Prompt");
+			});
+			await act(async () => {
+				snapshot().handleCreateTask();
+			});
+
+			const [title] = backlogTitles(snapshot());
+			expect(title).toBe(`${"x".repeat(80)}…`);
+		});
+
+		it("clears the title after creating with the dialog kept open", async () => {
+			const snapshot = await renderHarness();
+			await act(async () => {
+				snapshot().setNewTaskTitle("First");
+				snapshot().setNewTaskPrompt("Prompt one");
+			});
+			await act(async () => {
+				snapshot().handleCreateTask({ keepDialogOpen: true });
+			});
+
+			expect(snapshot().isInlineTaskCreateOpen).toBe(true);
+			expect(snapshot().newTaskTitle).toBe("");
+		});
+
+		it("clears the title when the create dialog is cancelled", async () => {
+			const snapshot = await renderHarness();
+			await act(async () => {
+				snapshot().setNewTaskTitle("Discard me");
+			});
+			await act(async () => {
+				snapshot().handleCancelCreateTask();
+			});
+
+			expect(snapshot().newTaskTitle).toBe("");
+		});
+
+		it("ignores the title when creating multiple tasks", async () => {
+			const snapshot = await renderHarness();
+			await act(async () => {
+				snapshot().setNewTaskTitle("Shared title");
+			});
+			await act(async () => {
+				snapshot().handleCreateTasks(["Task A", "Task B"]);
+			});
+
+			expect(backlogTitles(snapshot()).sort()).toEqual(["Task A", "Task B"]);
+			expect(snapshot().newTaskTitle).toBe("");
+		});
 	});
 });

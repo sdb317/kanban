@@ -66,6 +66,7 @@ function createRuntimeConfig(overrides: Partial<RuntimeConfigResponse> = {}): Ru
 		agentAutonomousModeEnabled: true,
 		effectiveCommand: "codex --dangerously-bypass-approvals-and-sandbox",
 		globalConfigPath: "/tmp/global-config.json",
+		agentConfigPath: "/tmp/agents.json",
 		projectConfigPath: "/tmp/project-config.json",
 		readyForReviewNotificationsEnabled: true,
 		detectedCommands: ["codex", "claude", "cline"],
@@ -78,6 +79,7 @@ function createRuntimeConfig(overrides: Partial<RuntimeConfigResponse> = {}): Ru
 				defaultArgs: [],
 				installed: true,
 				configured: true,
+				enabled: true,
 			},
 			{
 				id: "claude",
@@ -87,6 +89,7 @@ function createRuntimeConfig(overrides: Partial<RuntimeConfigResponse> = {}): Ru
 				defaultArgs: [],
 				installed: true,
 				configured: false,
+				enabled: true,
 			},
 			{
 				id: "cline",
@@ -96,6 +99,7 @@ function createRuntimeConfig(overrides: Partial<RuntimeConfigResponse> = {}): Ru
 				defaultArgs: [],
 				installed: true,
 				configured: false,
+				enabled: true,
 			},
 		],
 		shortcuts: [],

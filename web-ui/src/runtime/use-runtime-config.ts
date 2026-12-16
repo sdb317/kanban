@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { fetchRuntimeConfig, saveRuntimeConfig } from "@/runtime/runtime-config-query";
-import type { RuntimeAgentId, RuntimeConfigResponse, RuntimeProjectShortcut } from "@/runtime/types";
+import type {
+	RuntimeAgentId,
+	RuntimeAgentPreference,
+	RuntimeConfigResponse,
+	RuntimeProjectShortcut,
+} from "@/runtime/types";
 import { useTrpcQuery } from "@/runtime/use-trpc-query";
 
 export interface RuntimeConfigSaveInput {
 	selectedAgentId?: RuntimeAgentId;
+	agentPreferences?: RuntimeAgentPreference[];
 	selectedShortcutLabel?: string | null;
 	agentAutonomousModeEnabled?: boolean;
 	shortcuts?: RuntimeProjectShortcut[];

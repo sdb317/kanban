@@ -6,20 +6,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ClineChatModelSelector } from "@/components/detail-panels/cline-chat-model-selector";
 import {
-    buildClineAgentModelPickerOptions,
-    buildClineSelectedModelButtonText,
-    getClineReasoningEnabledModelIds,
+	buildClineAgentModelPickerOptions,
+	buildClineSelectedModelButtonText,
+	getClineReasoningEnabledModelIds,
 } from "@/components/detail-panels/cline-model-picker-options";
 import { SearchSelectDropdown } from "@/components/search-select-dropdown";
 import { cn } from "@/components/ui/cn";
 import { NativeSelect } from "@/components/ui/native-select";
 import { fetchClineProviderCatalog, fetchClineProviderModels } from "@/runtime/runtime-config-query";
 import type {
-    RuntimeAgentId,
-    RuntimeClineProviderCatalogItem,
-    RuntimeClineProviderModel,
-    RuntimeClineReasoningEffort,
-    RuntimeTaskClineSettings,
+	RuntimeAgentDefinition,
+	RuntimeAgentId,
+	RuntimeClineProviderCatalogItem,
+	RuntimeClineProviderModel,
+	RuntimeClineReasoningEffort,
+	RuntimeTaskClineSettings,
 } from "@/runtime/types";
 
 // ---------------------------------------------------------------------------
@@ -33,10 +34,22 @@ export interface UseTaskAgentModelPickerInput {
 	clineSettings?: RuntimeTaskClineSettings;
 	/** The default agent ID from runtimeConfig.selectedAgentId — used to build the first option label */
 	defaultAgentId?: RuntimeAgentId | null;
+	/** Enabled agents in configured order (see `getEnabledAgentIds`); `null`/omitted offers the full catalog. */
+	availableAgentIds?: readonly RuntimeAgentId[] | null;
 	/** The default Cline provider ID from runtimeConfig.clineProviderSettings.providerId */
 	defaultProviderId?: string | null;
 	/** The default Cline model ID from runtimeConfig.clineProviderSettings.modelId */
 	defaultModelId?: string | null;
+}
+
+/** Enabled agents from the runtime config, in the user's configured order. */
+export function getEnabledAgentIds(
+	agents: readonly RuntimeAgentDefinition[] | null | undefined,
+): RuntimeAgentId[] | null {
+	if (!agents) {
+		return null;
+	}
+	return agents.filter((agent) => agent.enabled).map((agent) => agent.id);
 }
 
 export interface UseTaskAgentModelPickerResult {
@@ -57,6 +70,7 @@ export function useTaskAgentModelPicker({
 	agentId,
 	clineSettings,
 	defaultAgentId,
+	availableAgentIds,
 	defaultProviderId,
 	defaultModelId,
 }: UseTaskAgentModelPickerInput): UseTaskAgentModelPickerResult {
@@ -129,21 +143,23 @@ export function useTaskAgentModelPicker({
 
 	const agentOptions = useMemo(() => {
 		const catalog = getRuntimeLaunchSupportedAgentCatalog();
-		let firstLabel = "Default";
-		if (defaultAgentId) {
-			const defaultAgent = catalog.find((a) => a.id === defaultAgentId);
-			if (defaultAgent) {
-				firstLabel = defaultAgent.label;
-			}
-		}
-		return [
+		const labelById = new Map(catalog.map((agent) => [agent.id, agent.label] as const));
+		// Configured order with disabled agents removed; fall back to the catalog when unknown.
+		const offeredAgentIds = availableAgentIds ?? catalog.map((agent) => agent.id);
+		const firstLabel = (defaultAgentId ? labelById.get(defaultAgentId) : undefined) ?? "Default";
+		const options = [
 			{ value: "", label: firstLabel },
 			// Exclude the default agent from the explicit list — it's already represented by the first option
-			...catalog
-				.filter((agent) => agent.id !== defaultAgentId)
-				.map((agent) => ({ value: agent.id, label: agent.label })),
+			...offeredAgentIds
+				.filter((id) => id !== defaultAgentId && labelById.has(id))
+				.map((id) => ({ value: id, label: labelById.get(id) ?? id })),
 		];
-	}, [defaultAgentId]);
+		// Keep an existing per-task override visible even if that agent was disabled later.
+		if (agentId && agentId !== defaultAgentId && !options.some((option) => option.value === agentId)) {
+			options.push({ value: agentId, label: `${labelById.get(agentId) ?? agentId} (disabled)` });
+		}
+		return options;
+	}, [agentId, availableAgentIds, defaultAgentId]);
 
 	const clineProviderOptions = useMemo(() => {
 		let firstLabel = "Default";
@@ -241,6 +257,7 @@ export function TaskAgentModelPicker({
 	defaultProviderId,
 	defaultReasoningEffort,
 	providerDefaultModels,
+	alwaysExpanded = false,
 }: {
 	agentId: RuntimeAgentId | undefined;
 	onAgentIdChange: (value: RuntimeAgentId | undefined) => void;
@@ -262,6 +279,11 @@ export function TaskAgentModelPicker({
 	defaultReasoningEffort?: RuntimeClineReasoningEffort | null;
 	/** Map of provider ID → its default model ID (from the provider catalog). */
 	providerDefaultModels?: Record<string, string>;
+	/**
+	 * Show the settings without the "Override Agent Settings" accordion, reserving
+	 * space for the largest (Cline provider + model) layout so the height is stable.
+	 */
+	alwaysExpanded?: boolean;
 }): ReactElement {
 	const clineProviderId = clineSettings?.providerId;
 	const clineModelId = clineSettings?.modelId;
@@ -296,7 +318,8 @@ export function TaskAgentModelPicker({
 	const showClineModelPicker = showClineProviderPicker && Boolean(effectiveProviderId);
 	const hasTaskClineSettingsOverride = clineSettings !== undefined;
 	const selectedTaskReasoningEffort = clineReasoningEffort ?? "";
-	const [isSettingsExpanded, setIsSettingsExpanded] = useState(false);
+	const [isSettingsExpandedState, setIsSettingsExpanded] = useState(false);
+	const isSettingsExpanded = alwaysExpanded || isSettingsExpandedState;
 	const [isProviderPopoverOpen, setIsProviderPopoverOpen] = useState(false);
 	const [isModelPopoverOpen, setIsModelPopoverOpen] = useState(false);
 	const [reasoningEffort, setReasoningEffort] = useState<RuntimeClineReasoningEffort | "">(
@@ -468,6 +491,154 @@ export function TaskAgentModelPicker({
 		}
 	}, [clineModelId, isLoadingModels, modelPickerOptions.options, providerModels, updateTaskClineSettings]);
 
+	const settingsContent = (
+		<div className="flex flex-col gap-2">
+			<div className="w-full sm:w-1/2 min-w-0">
+				<span className="text-[11px] text-text-secondary block mb-1">Agent</span>
+				<NativeSelect
+					size="sm"
+					fill
+					value={agentId ?? ""}
+					onChange={(e) => {
+						const value = e.currentTarget.value;
+						onAgentIdChange(value ? (value as RuntimeAgentId) : undefined);
+						if (value !== "cline") {
+							onClineSettingsChange?.(undefined);
+							setReasoningEffort("");
+						}
+					}}
+				>
+					{agentOptions.map((option) => (
+						<option key={option.value} value={option.value}>
+							{option.label}
+						</option>
+					))}
+				</NativeSelect>
+			</div>
+			{showClineProviderPicker ? (
+				<div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+					<div className="min-w-0">
+						<span className="text-[11px] text-text-secondary block mb-1">
+							Provider{isLoadingProviders ? " (loading\u2026)" : ""}
+						</span>
+						<SearchSelectDropdown
+							options={clineProviderOptions}
+							selectedValue={clineProviderId ?? ""}
+							onSelect={(value) => {
+								const newProviderId = value || undefined;
+								const newDefaultModel =
+									newProviderId && providerDefaultModels ? providerDefaultModels[newProviderId] : undefined;
+								updateTaskClineSettings((currentSettings) => {
+									const nextSettings = cloneTaskClineSettings(currentSettings) ?? {};
+									if (newProviderId) {
+										nextSettings.providerId = newProviderId;
+									} else {
+										delete nextSettings.providerId;
+									}
+									if (newDefaultModel) {
+										nextSettings.modelId = newDefaultModel;
+									} else {
+										delete nextSettings.modelId;
+									}
+									delete nextSettings.reasoningEffort;
+									const preserveEmptyOverride =
+										newProviderId !== undefined ||
+										(currentSettings !== undefined && Object.keys(currentSettings).length === 0);
+									return nextSettings.providerId || nextSettings.modelId || preserveEmptyOverride
+										? nextSettings
+										: undefined;
+								});
+								setReasoningEffort(
+									newProviderId || (clineSettings !== undefined && Object.keys(clineSettings).length === 0)
+										? ""
+										: (defaultReasoningEffort ?? ""),
+								);
+							}}
+							disabled={isLoadingProviders}
+							fill
+							size="sm"
+							placeholder="Search providers..."
+							emptyText="No providers available"
+							noResultsText="No matching providers"
+							showSelectedIndicator
+							onPopoverOpenChange={setIsProviderPopoverOpen}
+						/>
+					</div>
+					{showClineModelPicker ? (
+						<div className="min-w-0">
+							<span className="text-[11px] text-text-secondary block mb-1">
+								Model{isLoadingModels ? " (loading\u2026)" : ""}
+							</span>
+							<ClineChatModelSelector
+								modelOptions={modelPickerOptions.options}
+								recommendedModelIds={modelPickerOptions.recommendedModelIds}
+								pinSelectedModelToTop={modelPickerOptions.shouldPinSelectedModelToTop}
+								selectedModelId={clineModelId ?? ""}
+								selectedModelButtonText={selectedModelButtonText}
+								onSelectModel={(value) => {
+									updateTaskClineSettings((currentSettings) => {
+										const nextSettings = cloneTaskClineSettings(currentSettings) ?? {};
+										if (value) {
+											nextSettings.modelId = value;
+										} else {
+											delete nextSettings.modelId;
+										}
+										if (!value || !reasoningEnabledModelIdSet.has(value)) {
+											delete nextSettings.reasoningEffort;
+										}
+										const preserveEmptyOverride =
+											currentSettings !== undefined && Object.keys(currentSettings).length === 0;
+										return nextSettings.providerId ||
+											nextSettings.modelId ||
+											nextSettings.reasoningEffort ||
+											preserveEmptyOverride
+											? nextSettings
+											: undefined;
+									});
+									if (!value && !clineProviderId) {
+										setReasoningEffort(
+											clineSettings !== undefined && Object.keys(clineSettings).length === 0
+												? ""
+												: (defaultReasoningEffort ?? ""),
+										);
+										return;
+									}
+									if (!value || !reasoningEnabledModelIdSet.has(value)) {
+										setReasoningEffortWithOverride("");
+									}
+								}}
+								reasoningEnabledModelIds={reasoningEnabledModelIds}
+								defaultOptionSupportsReasoningEffort={!clineModelId && selectedModelSupportsReasoningEffort}
+								selectedReasoningEffort={reasoningEffort}
+								onSelectReasoningEffort={(nextReasoningEffort) =>
+									setReasoningEffortWithOverride(nextReasoningEffort)
+								}
+								disabled={isLoadingModels}
+								isModelLoading={isLoadingModels}
+								fill
+								triggerVariant="default"
+								onPopoverOpenChange={setIsModelPopoverOpen}
+							/>
+						</div>
+					) : showClineProviderPicker && alwaysExpanded ? (
+						<ReservedPickerCell />
+					) : null}
+				</div>
+			) : alwaysExpanded ? (
+				// Reserve the Cline provider/model row so the container keeps the height
+				// of the largest agent settings and does not jump when switching agents.
+				<div aria-hidden="true" className="invisible grid grid-cols-1 gap-2 sm:grid-cols-2">
+					<ReservedPickerCell />
+					<ReservedPickerCell />
+				</div>
+			) : null}
+		</div>
+	);
+
+	if (alwaysExpanded) {
+		return <div className="flex flex-col gap-2">{settingsContent}</div>;
+	}
+
 	return (
 		<div className="flex flex-col gap-2">
 			<Collapsible.Root open={isSettingsExpanded} onOpenChange={setIsSettingsExpanded}>
@@ -483,146 +654,18 @@ export function TaskAgentModelPicker({
 						Override Agent Settings
 					</button>
 				</Collapsible.Trigger>
-				<Collapsible.Content className="pt-2">
-					<div className="flex flex-col gap-2">
-						<div className="w-full sm:w-1/2 min-w-0">
-							<span className="text-[11px] text-text-secondary block mb-1">Agent</span>
-							<NativeSelect
-								size="sm"
-								fill
-								value={agentId ?? ""}
-								onChange={(e) => {
-									const value = e.currentTarget.value;
-									onAgentIdChange(value ? (value as RuntimeAgentId) : undefined);
-									if (value !== "cline") {
-										onClineSettingsChange?.(undefined);
-										setReasoningEffort("");
-									}
-								}}
-							>
-								{agentOptions.map((option) => (
-									<option key={option.value} value={option.value}>
-										{option.label}
-									</option>
-								))}
-							</NativeSelect>
-						</div>
-						{showClineProviderPicker ? (
-							<div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-								<div className="min-w-0">
-									<span className="text-[11px] text-text-secondary block mb-1">
-										Provider{isLoadingProviders ? " (loading\u2026)" : ""}
-									</span>
-									<SearchSelectDropdown
-										options={clineProviderOptions}
-										selectedValue={clineProviderId ?? ""}
-										onSelect={(value) => {
-											const newProviderId = value || undefined;
-											const newDefaultModel =
-												newProviderId && providerDefaultModels
-													? providerDefaultModels[newProviderId]
-													: undefined;
-											updateTaskClineSettings((currentSettings) => {
-												const nextSettings = cloneTaskClineSettings(currentSettings) ?? {};
-												if (newProviderId) {
-													nextSettings.providerId = newProviderId;
-												} else {
-													delete nextSettings.providerId;
-												}
-												if (newDefaultModel) {
-													nextSettings.modelId = newDefaultModel;
-												} else {
-													delete nextSettings.modelId;
-												}
-												delete nextSettings.reasoningEffort;
-												const preserveEmptyOverride =
-													newProviderId !== undefined ||
-													(currentSettings !== undefined && Object.keys(currentSettings).length === 0);
-												return nextSettings.providerId || nextSettings.modelId || preserveEmptyOverride
-													? nextSettings
-													: undefined;
-											});
-											setReasoningEffort(
-												newProviderId ||
-													(clineSettings !== undefined && Object.keys(clineSettings).length === 0)
-													? ""
-													: (defaultReasoningEffort ?? ""),
-											);
-										}}
-										disabled={isLoadingProviders}
-										fill
-										size="sm"
-										placeholder="Search providers..."
-										emptyText="No providers available"
-										noResultsText="No matching providers"
-										showSelectedIndicator
-										onPopoverOpenChange={setIsProviderPopoverOpen}
-									/>
-								</div>
-								{showClineModelPicker ? (
-									<div className="min-w-0">
-										<span className="text-[11px] text-text-secondary block mb-1">
-											Model{isLoadingModels ? " (loading\u2026)" : ""}
-										</span>
-										<ClineChatModelSelector
-											modelOptions={modelPickerOptions.options}
-											recommendedModelIds={modelPickerOptions.recommendedModelIds}
-											pinSelectedModelToTop={modelPickerOptions.shouldPinSelectedModelToTop}
-											selectedModelId={clineModelId ?? ""}
-											selectedModelButtonText={selectedModelButtonText}
-											onSelectModel={(value) => {
-												updateTaskClineSettings((currentSettings) => {
-													const nextSettings = cloneTaskClineSettings(currentSettings) ?? {};
-													if (value) {
-														nextSettings.modelId = value;
-													} else {
-														delete nextSettings.modelId;
-													}
-													if (!value || !reasoningEnabledModelIdSet.has(value)) {
-														delete nextSettings.reasoningEffort;
-													}
-													const preserveEmptyOverride =
-														currentSettings !== undefined && Object.keys(currentSettings).length === 0;
-													return nextSettings.providerId ||
-														nextSettings.modelId ||
-														nextSettings.reasoningEffort ||
-														preserveEmptyOverride
-														? nextSettings
-														: undefined;
-												});
-												if (!value && !clineProviderId) {
-													setReasoningEffort(
-														clineSettings !== undefined && Object.keys(clineSettings).length === 0
-															? ""
-															: (defaultReasoningEffort ?? ""),
-													);
-													return;
-												}
-												if (!value || !reasoningEnabledModelIdSet.has(value)) {
-													setReasoningEffortWithOverride("");
-												}
-											}}
-											reasoningEnabledModelIds={reasoningEnabledModelIds}
-											defaultOptionSupportsReasoningEffort={
-												!clineModelId && selectedModelSupportsReasoningEffort
-											}
-											selectedReasoningEffort={reasoningEffort}
-											onSelectReasoningEffort={(nextReasoningEffort) =>
-												setReasoningEffortWithOverride(nextReasoningEffort)
-											}
-											disabled={isLoadingModels}
-											isModelLoading={isLoadingModels}
-											fill
-											triggerVariant="default"
-											onPopoverOpenChange={setIsModelPopoverOpen}
-										/>
-									</div>
-								) : null}
-							</div>
-						) : null}
-					</div>
-				</Collapsible.Content>
+				<Collapsible.Content className="pt-2">{settingsContent}</Collapsible.Content>
 			</Collapsible.Root>
+		</div>
+	);
+}
+
+/** Invisible stand-in matching a labelled `sm` picker cell (label + h-7 control). */
+function ReservedPickerCell(): ReactElement {
+	return (
+		<div aria-hidden="true" className="invisible min-w-0">
+			<span className="text-[11px] block mb-1">&nbsp;</span>
+			<div className="h-7" />
 		</div>
 	);
 }

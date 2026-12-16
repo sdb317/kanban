@@ -4,10 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { UseTaskAgentModelPickerResult } from "@/components/task-agent-model-picker";
 import type {
-    RuntimeAgentId,
-    RuntimeClineProviderCatalogItem,
-    RuntimeClineProviderModel,
-    RuntimeTaskClineSettings,
+	RuntimeAgentId,
+	RuntimeClineProviderCatalogItem,
+	RuntimeClineProviderModel,
+	RuntimeTaskClineSettings,
 } from "@/runtime/types";
 
 const fetchClineProviderCatalogMock = vi.hoisted(() => vi.fn());
@@ -15,6 +15,7 @@ const fetchClineProviderModelsMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@runtime-agent-catalog", () => ({
 	getRuntimeLaunchSupportedAgentCatalog: vi.fn(() => [
+		{ id: "kiro", label: "Kiro", binary: "kiro-cli" },
 		{ id: "cline", label: "Cline", binary: "cline" },
 		{ id: "claude", label: "Claude Code", binary: "claude" },
 	]),
@@ -62,6 +63,67 @@ afterEach(() => {
 		(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT =
 			previousActEnvironment;
 	}
+});
+
+describe("useTaskAgentModelPicker – agentOptions", () => {
+	async function renderAgentOptions(input: {
+		agentId: RuntimeAgentId | undefined;
+		defaultAgentId: RuntimeAgentId | null;
+		availableAgentIds?: readonly RuntimeAgentId[] | null;
+	}): Promise<UseTaskAgentModelPickerResult["agentOptions"]> {
+		fetchClineProviderCatalogMock.mockResolvedValue([]);
+		fetchClineProviderModelsMock.mockResolvedValue([]);
+		let snapshot: UseTaskAgentModelPickerResult | null = null;
+		const { useTaskAgentModelPicker } = await import("@/components/task-agent-model-picker");
+
+		function Harness() {
+			const result = useTaskAgentModelPicker({
+				active: true,
+				workspaceId: null,
+				agentId: input.agentId,
+				defaultAgentId: input.defaultAgentId,
+				availableAgentIds: input.availableAgentIds,
+			});
+			useEffect(() => {
+				snapshot = result;
+			});
+			return null;
+		}
+
+		await act(async () => root.render(<Harness />));
+		expect(snapshot).not.toBeNull();
+		return snapshot!.agentOptions;
+	}
+
+	it("offers only enabled agents in their configured order", async () => {
+		const options = await renderAgentOptions({
+			agentId: undefined,
+			defaultAgentId: "kiro",
+			availableAgentIds: ["kiro", "claude"],
+		});
+		expect(options).toEqual([
+			{ value: "", label: "Kiro" },
+			{ value: "claude", label: "Claude Code" },
+		]);
+	});
+
+	it("falls back to the full catalog when the enabled list is unknown", async () => {
+		const options = await renderAgentOptions({ agentId: undefined, defaultAgentId: "kiro", availableAgentIds: null });
+		expect(options.map((option) => option.value)).toEqual(["", "cline", "claude"]);
+	});
+
+	it("keeps an existing override for a disabled agent visible", async () => {
+		const options = await renderAgentOptions({
+			agentId: "cline",
+			defaultAgentId: "kiro",
+			availableAgentIds: ["kiro", "claude"],
+		});
+		expect(options).toEqual([
+			{ value: "", label: "Kiro" },
+			{ value: "claude", label: "Claude Code" },
+			{ value: "cline", label: "Cline (disabled)" },
+		]);
+	});
 });
 
 describe("useTaskAgentModelPicker – clineProviderOptions", () => {
@@ -620,6 +682,35 @@ describe("TaskAgentModelPicker – inherited default reasoning effort", () => {
 		]);
 
 		expect(container.textContent).toContain("GPT-5.4 (High)");
+	});
+
+	it("shows settings without the accordion and reserves the Cline row when alwaysExpanded", async () => {
+		const { TaskAgentModelPicker } = await import("@/components/task-agent-model-picker");
+
+		await act(async () =>
+			root.render(
+				<TaskAgentModelPicker
+					agentId={undefined}
+					onAgentIdChange={() => {}}
+					agentOptions={[
+						{ value: "", label: "Kiro" },
+						{ value: "cline", label: "Cline" },
+					]}
+					clineProviderOptions={[{ value: "", label: "Cline" }]}
+					clineModelOptions={[{ value: "", label: "Default" }]}
+					isLoadingProviders={false}
+					isLoadingModels={false}
+					defaultAgentId={"kiro" as RuntimeAgentId}
+					alwaysExpanded
+				/>,
+			),
+		);
+
+		expect(container.textContent).not.toContain("Override Agent Settings");
+		expect(container.querySelector("select")).not.toBeNull();
+		// Provider/model pickers are hidden for Kiro, but their row is reserved invisibly.
+		expect(container.textContent).not.toContain("Provider");
+		expect(container.querySelectorAll('[aria-hidden="true"].invisible').length).toBeGreaterThan(0);
 	});
 
 	it("persists a reasoning-only override when model stays on default", async () => {

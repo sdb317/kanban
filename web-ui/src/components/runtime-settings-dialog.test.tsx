@@ -87,10 +87,13 @@ vi.mock("@runtime-agent-catalog", () => ({
 		autonomousArgs: [],
 	})),
 	getRuntimeLaunchSupportedAgentCatalog: vi.fn(() => [
+		{ id: "kiro", label: "Kiro", binary: "kiro-cli" },
 		{ id: "cline", label: "Cline", binary: "cline" },
 		{ id: "claude", label: "Claude Code", binary: "claude" },
 	]),
 }));
+
+const saveRuntimeConfigMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@runtime-shortcuts", () => ({
 	areRuntimeProjectShortcutsEqual: vi.fn(() => true),
@@ -143,7 +146,10 @@ vi.mock("@/runtime/use-runtime-config", () => ({
 		isLoading: false,
 		isSaving: false,
 		refresh: vi.fn(),
-		save: vi.fn(async () => ({ ok: true, config: initialConfig ?? null })),
+		save: async (nextConfig: unknown) => {
+			saveRuntimeConfigMock(nextConfig);
+			return { ok: true, config: initialConfig ?? null };
+		},
 	}),
 }));
 
@@ -181,6 +187,7 @@ const savedClineOauthConfig = {
 	openPrPromptTemplateDefault: "",
 	globalConfigPath: null,
 	projectConfigPath: null,
+	agentConfigPath: "/home/user/.kanban/agents.json",
 	agents: [
 		{
 			id: "cline",
@@ -188,6 +195,7 @@ const savedClineOauthConfig = {
 			binary: "cline",
 			command: "cline",
 			installed: true,
+			enabled: true,
 		},
 		{
 			id: "claude",
@@ -195,6 +203,15 @@ const savedClineOauthConfig = {
 			binary: "claude",
 			command: "claude",
 			installed: true,
+			enabled: true,
+		},
+		{
+			id: "kiro",
+			label: "Kiro",
+			binary: "kiro-cli",
+			command: "kiro-cli chat",
+			installed: false,
+			enabled: false,
 		},
 	],
 	clineProviderSettings: {
@@ -398,5 +415,75 @@ describe("RuntimeSettingsDialog", () => {
 		});
 
 		expect(handleSaved).toHaveBeenCalledTimes(1);
+	});
+
+	function renderDialog(): Promise<void> {
+		return act(async () => {
+			root.render(
+				<WorktreeModeProvider value={true}>
+					<RuntimeSettingsDialog
+						open={true}
+						workspaceId={"workspace-1"}
+						initialConfig={savedClineOauthConfig}
+						onOpenChange={() => {}}
+					/>
+				</WorktreeModeProvider>,
+			);
+		});
+	}
+
+	function getAgentSwitch(agentId: string): HTMLButtonElement {
+		const element = document.getElementById(`settings-agent-enabled-${agentId}`);
+		expect(element).toBeInstanceOf(HTMLButtonElement);
+		return element as HTMLButtonElement;
+	}
+
+	function getAgentRowLabels(): string[] {
+		const list = document.querySelector('ul[aria-label="Agents"]');
+		return Array.from(list?.querySelectorAll("li label") ?? []).map((label) => label.textContent ?? "");
+	}
+
+	it("lists every agent in configured order with an enable switch and marks the top enabled one as default", async () => {
+		saveRuntimeConfigMock.mockReset();
+		await renderDialog();
+
+		expect(getAgentRowLabels()).toEqual(["Cline", "Claude Code", "Kiro"]);
+		expect(getAgentSwitch("cline").getAttribute("aria-checked")).toBe("true");
+		expect(getAgentSwitch("kiro").getAttribute("aria-checked")).toBe("false");
+		expect(findButtonByAriaLabel(document.body, "Reorder Cline")).toBeNull();
+		expect(document.querySelector('[aria-label="Reorder Cline"]')).not.toBeNull();
+		const clineRow = getAgentSwitch("cline").closest("li");
+		expect(clineRow?.textContent).toContain("Default");
+		expect(document.body.textContent).toContain("agents.json");
+	});
+
+	it("moves the default to the next enabled agent when the top agent is disabled and saves the agent list", async () => {
+		saveRuntimeConfigMock.mockReset();
+		await renderDialog();
+
+		await act(async () => {
+			getAgentSwitch("cline").click();
+		});
+
+		expect(getAgentSwitch("cline").getAttribute("aria-checked")).toBe("false");
+		expect(getAgentSwitch("claude").closest("li")?.textContent).toContain("Default");
+		// Claude is now the only enabled agent, so it cannot be switched off.
+		expect(getAgentSwitch("claude").disabled).toBe(true);
+
+		const saveButton = findButtonByText(document.body, "Save");
+		expect(saveButton?.disabled).toBe(false);
+		await act(async () => {
+			saveButton?.click();
+		});
+
+		expect(saveRuntimeConfigMock).toHaveBeenCalledWith(
+			expect.objectContaining({
+				agentPreferences: [
+					{ id: "cline", enabled: false },
+					{ id: "claude", enabled: true },
+					{ id: "kiro", enabled: false },
+				],
+			}),
+		);
 	});
 });

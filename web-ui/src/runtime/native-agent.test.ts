@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
-    getTaskAgentNavbarHint,
-    isClineProviderAuthenticated,
-    isNativeClineAgentSelected,
-    isTaskAgentSetupSatisfied,
-    selectLatestTaskChatMessageForTask,
-    selectTaskChatMessagesForTask,
+	getTaskAgentNavbarHint,
+	isClineProviderAuthenticated,
+	isNativeClineAgentSelected,
+	isTaskAgentSetupSatisfied,
+	selectLatestTaskChatMessageForTask,
+	selectTaskChatMessagesForTask,
 } from "@/runtime/native-agent";
 import type { RuntimeConfigResponse, RuntimeStateStreamTaskChatMessage } from "@/runtime/types";
 
@@ -20,6 +20,7 @@ function createRuntimeConfigResponse(
 		agentAutonomousModeEnabled: true,
 		effectiveCommand: selectedAgentId === "cline" ? null : selectedAgentId,
 		globalConfigPath: "/tmp/global-config.json",
+		agentConfigPath: "/tmp/agents.json",
 		projectConfigPath: "/tmp/project/.kanban/config.json",
 		readyForReviewNotificationsEnabled: true,
 		detectedCommands: ["claude", "codex"],
@@ -32,6 +33,7 @@ function createRuntimeConfigResponse(
 				defaultArgs: [],
 				installed: false,
 				configured: true,
+				enabled: true,
 			},
 			{
 				id: "claude",
@@ -41,6 +43,7 @@ function createRuntimeConfigResponse(
 				defaultArgs: [],
 				installed: true,
 				configured: true,
+				enabled: true,
 			},
 		],
 		shortcuts: [],
@@ -106,6 +109,7 @@ describe("native-agent helpers", () => {
 					defaultArgs: [],
 					installed: true,
 					configured: true,
+					enabled: true,
 				},
 			],
 			clineProviderSettings: {
@@ -134,6 +138,7 @@ describe("native-agent helpers", () => {
 					defaultArgs: [],
 					installed: true,
 					configured: true,
+					enabled: true,
 				},
 				{
 					id: "claude",
@@ -143,6 +148,7 @@ describe("native-agent helpers", () => {
 					defaultArgs: [],
 					installed: true,
 					configured: false,
+					enabled: true,
 				},
 			],
 			clineProviderSettings: {
@@ -175,6 +181,7 @@ describe("native-agent helpers", () => {
 					defaultArgs: [],
 					installed: true,
 					configured: true,
+					enabled: true,
 				},
 			],
 			clineProviderSettings: {
@@ -226,7 +233,7 @@ describe("native-agent helpers", () => {
 		).toBe(true);
 	});
 
-	it("ignores non-launch agents when checking native CLI availability", () => {
+	it("counts an installed additional launch agent (Gemini) as satisfying CLI availability", () => {
 		const config = createRuntimeConfigResponse("claude");
 		config.agents = [
 			{
@@ -237,9 +244,10 @@ describe("native-agent helpers", () => {
 				defaultArgs: [],
 				installed: true,
 				configured: false,
+				enabled: true,
 			},
 		];
-		expect(isTaskAgentSetupSatisfied(config)).toBe(false);
+		expect(isTaskAgentSetupSatisfied(config)).toBe(true);
 	});
 
 	it("selects the latest incoming chat message only for the matching task", () => {

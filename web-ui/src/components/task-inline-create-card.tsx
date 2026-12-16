@@ -80,6 +80,7 @@ export function TaskInlineCreateCard({
 	clineSettings,
 	onClineSettingsChange,
 	defaultAgentId,
+	availableAgentIds,
 	defaultProviderId,
 	defaultModelId,
 	defaultReasoningEffort,
@@ -114,6 +115,8 @@ export function TaskInlineCreateCard({
 	onClineSettingsChange?: (value: RuntimeTaskClineSettings | undefined) => void;
 	/** Default agent ID from runtimeConfig.selectedAgentId, used to show "Default (AgentName)" in picker */
 	defaultAgentId?: RuntimeAgentId | null;
+	/** Enabled agents in configured order; disabled agents are not offered in the picker */
+	availableAgentIds?: readonly RuntimeAgentId[] | null;
 	/** Default Cline provider ID from runtimeConfig.clineProviderSettings.providerId */
 	defaultProviderId?: string | null;
 	/** Default Cline model ID from runtimeConfig.clineProviderSettings.modelId */
@@ -162,6 +165,7 @@ export function TaskInlineCreateCard({
 		agentId,
 		clineSettings,
 		defaultAgentId,
+		availableAgentIds,
 		defaultProviderId,
 		defaultModelId,
 	});

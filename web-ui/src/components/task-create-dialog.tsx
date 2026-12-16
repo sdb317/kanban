@@ -1,6 +1,7 @@
 import * as RadixCheckbox from "@radix-ui/react-checkbox";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as RadixSwitch from "@radix-ui/react-switch";
+import { DEFAULT_TASK_TITLE_MAX_CHARS } from "@runtime-task-title";
 import { resolveInPlaceDefaultBaseRef } from "@runtime-worktree-setting";
 import {
 	ArrowBigUp,
@@ -104,6 +105,8 @@ function parseListItems(text: string): string[] {
 export function TaskCreateDialog({
 	open,
 	onOpenChange,
+	title,
+	onTitleChange,
 	prompt,
 	onPromptChange,
 	images,
@@ -130,12 +133,16 @@ export function TaskCreateDialog({
 	clineSettings,
 	onClineSettingsChange,
 	defaultAgentId,
+	availableAgentIds,
 	defaultProviderId,
 	defaultModelId,
 	defaultReasoningEffort,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
+	/** Optional explicit title; when blank the title is derived from the prompt's first line. */
+	title: string;
+	onTitleChange: (value: string) => void;
 	prompt: string;
 	onPromptChange: (value: string) => void;
 	images: TaskImage[];
@@ -163,6 +170,8 @@ export function TaskCreateDialog({
 	onClineSettingsChange?: (value: RuntimeTaskClineSettings | undefined) => void;
 	/** Default agent ID from runtimeConfig.selectedAgentId, used to show "Default (AgentName)" in picker */
 	defaultAgentId?: RuntimeAgentId | null;
+	/** Enabled agents in configured order; disabled agents are not offered in the picker */
+	availableAgentIds?: readonly RuntimeAgentId[] | null;
 	/** Default Cline provider ID from runtimeConfig.clineProviderSettings.providerId */
 	defaultProviderId?: string | null;
 	/** Default Cline model ID from runtimeConfig.clineProviderSettings.modelId */
@@ -176,6 +185,7 @@ export function TaskCreateDialog({
 	const [taskPrompts, setTaskPrompts] = useState<string[]>([]);
 	const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
 	const nextFocusIndexRef = useRef<number | null>(null);
+	const titleInputId = useId();
 	const startInPlanModeId = useId();
 	const autoReviewEnabledId = useId();
 	const createMoreId = useId();
@@ -200,6 +210,7 @@ export function TaskCreateDialog({
 		agentId,
 		clineSettings,
 		defaultAgentId,
+		availableAgentIds,
 		defaultProviderId,
 		defaultModelId,
 	});
@@ -296,6 +307,7 @@ export function TaskCreateDialog({
 	}, [taskPrompts]);
 
 	const resetForCreateMore = useCallback(() => {
+		onTitleChange("");
 		onPromptChange("");
 		onImagesChange([]);
 		setMode("single");
@@ -303,7 +315,7 @@ export function TaskCreateDialog({
 		inputRefs.current = [];
 		nextFocusIndexRef.current = null;
 		setComposerResetKey((current) => current + 1);
-	}, [onImagesChange, onPromptChange]);
+	}, [onImagesChange, onPromptChange, onTitleChange]);
 
 	const handleCreateSingle = useCallback(() => {
 		const createdTaskId = onCreate({ keepDialogOpen: createMore });
@@ -454,6 +466,20 @@ export function TaskCreateDialog({
 			<DialogBody>
 				{mode === "single" ? (
 					<div>
+						<div className="mb-2">
+							<label htmlFor={titleInputId} className="text-[11px] text-text-secondary block mb-1">
+								Title
+							</label>
+							<input
+								id={titleInputId}
+								type="text"
+								value={title}
+								onChange={(event) => onTitleChange(event.target.value)}
+								maxLength={DEFAULT_TASK_TITLE_MAX_CHARS}
+								placeholder="Title (optional, defaults to first line of description)"
+								className="w-full rounded-md border border-border bg-surface-2 px-2.5 py-1.5 text-[13px] text-text-primary placeholder:text-text-tertiary focus:border-border-focus focus:outline-none"
+							/>
+						</div>
 						<TaskPromptComposer
 							key={composerResetKey}
 							value={prompt}
@@ -619,6 +645,7 @@ export function TaskCreateDialog({
 							defaultProviderId={defaultProviderId}
 							defaultReasoningEffort={defaultReasoningEffort}
 							providerDefaultModels={providerDefaultModels}
+							alwaysExpanded
 						/>
 					) : null}
 				</div>

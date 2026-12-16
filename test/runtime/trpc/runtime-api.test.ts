@@ -204,6 +204,12 @@ function createRuntimeConfigState(): RuntimeConfigState {
 		openPrPromptTemplateDefault: "pr",
 		globalConfigPath: "/tmp/global-config.json",
 		projectConfigPath: "/tmp/project-config.json",
+		agentConfigPath: "/tmp/agents.json",
+		agentPreferences: [
+			{ id: "claude", enabled: true },
+			{ id: "kiro", enabled: true },
+			{ id: "cline", enabled: true },
+		],
 		globalWorktreesEnabled: null,
 		projectWorktreesEnabled: null,
 		worktreesEnabled: false,

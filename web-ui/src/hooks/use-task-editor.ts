@@ -1,4 +1,4 @@
-import { deriveTaskTitleFromPrompt } from "@runtime-task-title";
+import { resolveTaskTitle } from "@runtime-task-title";
 import type { Dispatch, SetStateAction } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -36,6 +36,9 @@ interface CreateTaskOptions {
 
 export interface UseTaskEditorResult {
 	isInlineTaskCreateOpen: boolean;
+	/** Optional explicit title; when blank the title is derived from the prompt. */
+	newTaskTitle: string;
+	setNewTaskTitle: Dispatch<SetStateAction<string>>;
 	newTaskPrompt: string;
 	setNewTaskPrompt: Dispatch<SetStateAction<string>>;
 	newTaskImages: TaskImage[];
@@ -94,6 +97,7 @@ export function useTaskEditor({
 	queueTaskStartAfterEdit,
 }: UseTaskEditorInput): UseTaskEditorResult {
 	const [isInlineTaskCreateOpen, setIsInlineTaskCreateOpen] = useState(false);
+	const [newTaskTitle, setNewTaskTitle] = useState("");
 	const [newTaskPrompt, setNewTaskPrompt] = useState("");
 	const [newTaskImages, setNewTaskImages] = useState<TaskImage[]>([]);
 	const [newTaskStartInPlanMode, setNewTaskStartInPlanMode] = useBooleanLocalStorageValue(
@@ -207,6 +211,7 @@ export function useTaskEditor({
 		setEditTaskPrompt("");
 		setEditTaskImages([]);
 
+		setNewTaskTitle("");
 		setNewTaskAgentId(undefined);
 		setNewTaskClineSettings(undefined);
 		setIsInlineTaskCreateOpen(true);
@@ -215,6 +220,7 @@ export function useTaskEditor({
 	const handleCancelCreateTask = useCallback(() => {
 		setIsInlineTaskCreateOpen(false);
 
+		setNewTaskTitle("");
 		setNewTaskPrompt("");
 		setNewTaskImages([]);
 		setNewTaskBranchRef(resolvedDefaultTaskBranchRef);
@@ -229,6 +235,7 @@ export function useTaskEditor({
 			}
 			setIsInlineTaskCreateOpen(false);
 
+			setNewTaskTitle("");
 			setNewTaskPrompt("");
 			setNewTaskImages([]);
 			const taskPrompt = task.prompt.trim();
@@ -342,7 +349,7 @@ export function useTaskEditor({
 				return null;
 			}
 			const baseRef = newTaskBranchRef || resolvedDefaultTaskBranchRef;
-			const title = deriveTaskTitleFromPrompt(prompt);
+			const title = resolveTaskTitle(newTaskTitle, prompt);
 			const created = addTaskToColumnWithResult(board, "backlog", {
 				title,
 				prompt,
@@ -368,6 +375,7 @@ export function useTaskEditor({
 				}));
 			}
 
+			setNewTaskTitle("");
 			setNewTaskPrompt("");
 			setNewTaskImages([]);
 			setNewTaskBranchRef(baseRef);
@@ -389,6 +397,7 @@ export function useTaskEditor({
 			newTaskImages,
 			newTaskPrompt,
 			newTaskStartInPlanMode,
+			newTaskTitle,
 			resolvedDefaultTaskBranchRef,
 			selectedAgentId,
 			setBoard,
@@ -439,6 +448,7 @@ export function useTaskEditor({
 				}));
 			}
 
+			setNewTaskTitle("");
 			setNewTaskPrompt("");
 			setNewTaskImages([]);
 			setNewTaskBranchRef(baseRef);
@@ -471,6 +481,7 @@ export function useTaskEditor({
 		setIsInlineTaskCreateOpen(false);
 		setEditingTaskId(null);
 
+		setNewTaskTitle("");
 		setNewTaskPrompt("");
 
 		setEditTaskPrompt("");
@@ -488,6 +499,8 @@ export function useTaskEditor({
 
 	return {
 		isInlineTaskCreateOpen,
+		newTaskTitle,
+		setNewTaskTitle,
 		newTaskPrompt,
 		setNewTaskPrompt,
 		newTaskImages,

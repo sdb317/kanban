@@ -3,17 +3,17 @@ import type { RuntimeStateStreamTaskReadyForReviewMessage, RuntimeTaskSessionSum
 import { findCardSelection } from "@/state/board-state";
 import type { BoardData } from "@/types";
 import {
-	broadcastNotificationBadgeClear,
-	createNotificationBadgeSyncSourceId,
-	subscribeToNotificationBadgeClear,
+    broadcastNotificationBadgeClear,
+    createNotificationBadgeSyncSourceId,
+    subscribeToNotificationBadgeClear,
 } from "@/utils/notification-badge-sync";
 import { getBrowserNotificationPermission } from "@/utils/notification-permission";
 import { useDocumentTitle, useInterval, useUnmount, useWindowEvent } from "@/utils/react-use";
 import {
-	createTabPresenceId,
-	hasVisibleKanbanTabForWorkspace,
-	markTabHidden,
-	markTabVisible,
+    createTabPresenceId,
+    hasVisibleKanbanTabForWorkspace,
+    markTabHidden,
+    markTabVisible,
 } from "@/utils/tab-visibility-presence";
 import { truncateTaskPromptLabel } from "@/utils/task-prompt";
 
@@ -58,7 +58,7 @@ function showReadyForReviewNotification(taskId: string, notificationTitle: strin
 		const notification = new Notification(notificationTitle, {
 			body: notificationBody,
 			tag: `task-ready-for-review-${taskId}`,
-			icon: "/assets/icon-notification.png",
+			icon: "/assets/-notification.png",
 		});
 		notification.onclick = () => {
 			if (typeof window !== "undefined") {

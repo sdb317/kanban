@@ -16,6 +16,7 @@ import { KanbanBoard } from "@/components/kanban-board";
 import { ProjectNavigationPanel } from "@/components/project-navigation-panel";
 import { RuntimeSettingsDialog, type RuntimeSettingsSection } from "@/components/runtime-settings-dialog";
 import { StartupOnboardingDialog } from "@/components/startup-onboarding-dialog";
+import { getEnabledAgentIds } from "@/components/task-agent-model-picker";
 import { TaskCreateDialog } from "@/components/task-create-dialog";
 import { TaskInlineCreateCard } from "@/components/task-inline-create-card";
 import { TopBar } from "@/components/top-bar";
@@ -307,6 +308,8 @@ export default function App(): ReactElement {
 		setNewTaskAgentId,
 		newTaskClineSettings,
 		setNewTaskClineSettings,
+		newTaskTitle,
+		setNewTaskTitle,
 		editingTaskId,
 		editTaskPrompt,
 		setEditTaskPrompt,
@@ -733,6 +736,11 @@ export default function App(): ReactElement {
 		runtimeProjectConfig?.clineProviderSettings?.providerId ??
 		runtimeProjectConfig?.clineProviderSettings?.oauthProvider ??
 		null;
+	// Agents offered in task pickers: enabled ones, in the order configured in Settings.
+	const availableTaskAgentIds = useMemo(
+		() => getEnabledAgentIds(runtimeProjectConfig?.agents),
+		[runtimeProjectConfig?.agents],
+	);
 	const handleClineTaskSettingsChangedForTask = useCallback(
 		({
 			providerId,
@@ -802,6 +810,7 @@ export default function App(): ReactElement {
 			clineSettings={editTaskClineSettings}
 			onClineSettingsChange={setEditTaskClineSettings}
 			defaultAgentId={runtimeProjectConfig?.selectedAgentId ?? null}
+			availableAgentIds={availableTaskAgentIds}
 			defaultProviderId={defaultTaskClineProviderId}
 			defaultModelId={runtimeProjectConfig?.clineProviderSettings?.modelId ?? null}
 			defaultReasoningEffort={runtimeProjectConfig?.clineProviderSettings?.reasoningEffort ?? null}
@@ -1128,6 +1137,8 @@ export default function App(): ReactElement {
 					<TaskCreateDialog
 						open={isInlineTaskCreateOpen}
 						onOpenChange={handleCreateDialogOpenChange}
+						title={newTaskTitle}
+						onTitleChange={setNewTaskTitle}
 						prompt={newTaskPrompt}
 						onPromptChange={setNewTaskPrompt}
 						images={newTaskImages}
@@ -1154,6 +1165,7 @@ export default function App(): ReactElement {
 						clineSettings={newTaskClineSettings}
 						onClineSettingsChange={setNewTaskClineSettings}
 						defaultAgentId={runtimeProjectConfig?.selectedAgentId ?? null}
+						availableAgentIds={availableTaskAgentIds}
 						defaultProviderId={defaultTaskClineProviderId}
 						defaultModelId={runtimeProjectConfig?.clineProviderSettings?.modelId ?? null}
 						defaultReasoningEffort={runtimeProjectConfig?.clineProviderSettings?.reasoningEffort ?? null}

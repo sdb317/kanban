@@ -1,6 +1,6 @@
 import { existsSync, realpathSync } from "node:fs";
 import { stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RuntimeConfigState } from "../../../src/config/runtime-config";
@@ -10,10 +10,10 @@ import { createWorkspaceRegistry } from "../../../src/server/workspace-registry"
 import type { TerminalSessionManager } from "../../../src/terminal/session-manager";
 import { type CreateProjectsApiDependencies, createProjectsApi } from "../../../src/trpc/projects-api";
 import {
-    createTempProject,
-    type TempKanbanHome,
-    type TempProject,
-    withTempKanbanHome,
+	createTempProject,
+	type TempKanbanHome,
+	type TempProject,
+	withTempKanbanHome,
 } from "../../utilities/temp-kanban-home.js";
 
 function createProjectsApiDeps(serverCwd: string): CreateProjectsApiDependencies {
@@ -67,6 +67,12 @@ function createRuntimeConfigState(globalConfigPath: string, projectConfigPath: s
 	return {
 		globalConfigPath,
 		projectConfigPath,
+		agentConfigPath: join(dirname(globalConfigPath), "agents.json"),
+		agentPreferences: [
+			{ id: "cline", enabled: true },
+			{ id: "kiro", enabled: true },
+			{ id: "claude", enabled: true },
+		],
 		selectedAgentId: "cline",
 		selectedShortcutLabel: null,
 		agentAutonomousModeEnabled: true,
